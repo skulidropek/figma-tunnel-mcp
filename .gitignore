@@ -3,3 +3,6 @@ node_modules/
 .env
 dist/
 docs/
+.run/
+tunnel-url.txt
+_shots/

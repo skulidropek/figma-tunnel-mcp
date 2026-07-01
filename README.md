@@ -35,6 +35,24 @@ Prereqs: [Bun](https://bun.sh), Node.js, the Figma **desktop** app (Windows for 
 
 Your MCP client then does `join_channel("figma")` and uses the tools.
 
+## One command to bring it all up (Windows)
+
+`figma-mcp-up.ps1` starts whatever isn't already running and prints the current public URL:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File figma-mcp-up.ps1
+```
+
+Idempotent — it only starts what's missing:
+- **relay** (`bun socket`, :3055) if the port is free;
+- **Figma** with the anti-throttle flags, sent to the back (`Start-FigmaBg.ps1`);
+- **Cloudflare tunnel** — started, or restarted if it's stuck in the reconnect loop; the URL stays the same while the tunnel is healthy;
+- if it had to (re)start the relay, it briefly brings Figma to the front so the plugin reconnects (its reconnect timer is suspended in the background), then sends it back.
+
+The URL is printed and written to `tunnel-url.txt`. Processes run detached, so they survive closing the terminal. Re-run any time.
+
+> The Figma **plugin** still needs a one-time manual run after a *fresh* Figma launch (Plugins → Development → Cursor MCP Plugin). Once connected, the up script keeps it alive across relay/tunnel restarts.
+
 ## Background mode (Windows) — export images without Figma stealing focus
 
 Figma (Chromium) throttles rendering when its window is backgrounded, which makes `export_node_as_image` time out. Fix: launch Figma with throttling disabled.
