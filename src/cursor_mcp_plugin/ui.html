@@ -528,8 +528,8 @@
           state.socket = new WebSocket(wsUrl);
 
           state.socket.onopen = () => {
-            // Generate random channel name
-            const channelName = generateChannelName();
+            // Fixed channel name (stable across reconnects)
+            const channelName = "figma";
             console.log("Joining channel:", channelName);
             state.channel = channelName;
 
