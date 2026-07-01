@@ -17,7 +17,8 @@ Fork of [sonnylazuardi/cursor-talk-to-figma-mcp](https://github.com/sonnylazuard
 | `src/socket.ts` | WebSocket relay (port 3055) |
 | `src/cursor_mcp_plugin/` | Figma plugin (the bridge) — fixed channel `figma` |
 | `Start-FigmaBg.ps1` / `Start-FigmaBg.vbs` | Windows launcher: Figma in background, no throttling, minimized |
-| `_export_node.cjs` | Export any node → PNG via raw WS (no MCP server needed) |
+| `figma-save.mjs` | **Download node renders to PNG files** — zero deps, batch, local or via tunnel |
+| `_export_node.cjs` | Older single-node PNG exporter via raw WS (needs `bun install`) |
 | `_verify.cjs`, `_export_probe.cjs` | Raw-WS test / diagnostic clients |
 | `figma-export-plugin/` | Standalone "Export All" plugin (PNG + SVG + images + JSON → ZIP) |
 
@@ -42,12 +43,33 @@ Figma (Chromium) throttles rendering when its window is backgrounded, which make
 - Run the plugin once (channel stays `figma`).
 - Image export now works while Figma is minimized / not focused — nothing pops to the foreground.
 
-## Export images without the MCP server (raw WebSocket)
+## Download node images straight to files (`figma-save.mjs`)
+
+The MCP `export_node_as_image` tool returns base64 **inline** — handy for the model, but awkward if you actually want the files on disk. `figma-save.mjs` fixes that: it renders nodes through the same bridge and **writes PNGs to disk**. No dependencies (built-in `WebSocket`, Node 22+ or Bun), batch-friendly, and it accepts node ids in the URL form.
 
 ```bash
-node _export_node.cjs figma "<nodeId>" 2 out.png ws://localhost:3055
+# local
+node figma-save.mjs --out=shots 15-6239 15-6478
+
+# through a Cloudflare tunnel (run from any machine)
+node figma-save.mjs --server=<random>.trycloudflare.com --out=shots 15-6239
 ```
-`<nodeId>` looks like `15:6239` (from the Figma URL `node-id=15-6239`); `2` is the scale. Saves a PNG to `out.png`.
+
+Grab it on a machine that only has the tunnel:
+
+```bash
+curl -O https://raw.githubusercontent.com/skulidropek/figma-tunnel-mcp/main/figma-save.mjs
+node figma-save.mjs --server=<random>.trycloudflare.com 15-6239
+```
+
+Options: `--server=` (host or `ws(s)://` url, default `ws://localhost:3055`), `--channel=` (default `figma`), `--scale=` (default `2`), `--out=` (default `.`), `--retries=` (default `3`). Node ids like `15:6239` or `15-6239` (from `?node-id=15-6239`). Each node is saved as `<id>.png` in the out dir.
+
+<details><summary>Older single-node helper (<code>_export_node.cjs</code>, needs <code>bun install</code>)</summary>
+
+```bash
+node _export_node.cjs figma "15:6239" 2 out.png ws://localhost:3055
+```
+</details>
 
 ## Remote access (Cloudflare tunnel)
 
