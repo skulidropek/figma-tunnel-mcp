@@ -1,4 +1,75 @@
-# Talk to Figma MCP
+# figma-tunnel-mcp
+
+Control and export from **Figma** using any **MCP** client (Claude Code, Cursor, …) over a local WebSocket bridge — optionally exposed to the internet via a **Cloudflare tunnel**.
+
+Fork of [sonnylazuardi/cursor-talk-to-figma-mcp](https://github.com/sonnylazuardi/cursor-talk-to-figma-mcp) with practical additions:
+
+- **Fixed channel** (`figma`) instead of a new random one on every reconnect — clients and tunnels always know the channel.
+- **Background mode** — a Windows launcher that starts Figma with render-throttling disabled and minimized, so image export works while Figma is hidden and never steals your focus.
+- **Raw-WebSocket helpers** — export/query nodes without even running the MCP server.
+- **"Export All" plugin** — one click dumps the whole file (PNG + SVG + original image fills + full layer JSON) into a single ZIP.
+
+## What's in here
+
+| Path | What it is |
+|---|---|
+| `src/talk_to_figma_mcp/` | MCP server (50+ Figma tools) |
+| `src/socket.ts` | WebSocket relay (port 3055) |
+| `src/cursor_mcp_plugin/` | Figma plugin (the bridge) — fixed channel `figma` |
+| `Start-FigmaBg.ps1` / `Start-FigmaBg.vbs` | Windows launcher: Figma in background, no throttling, minimized |
+| `_export_node.cjs` | Export any node → PNG via raw WS (no MCP server needed) |
+| `_verify.cjs`, `_export_probe.cjs` | Raw-WS test / diagnostic clients |
+| `figma-export-plugin/` | Standalone "Export All" plugin (PNG + SVG + images + JSON → ZIP) |
+
+## Setup
+
+Prereqs: [Bun](https://bun.sh), Node.js, the Figma **desktop** app (Windows for the background launcher).
+
+1. Install deps: `bun install`
+2. Start the relay and keep it running: `bun socket` → listens on `ws://localhost:3055`
+3. (optional) add the MCP server to your client, e.g. Claude Code:
+   `claude mcp add TalkToFigma -- bunx cursor-talk-to-figma-mcp@latest`
+4. In Figma: **Plugins → Development → Import plugin from manifest…** → `src/cursor_mcp_plugin/manifest.json`
+5. Run the plugin → it connects to channel **`figma`**.
+
+Your MCP client then does `join_channel("figma")` and uses the tools.
+
+## Background mode (Windows) — export images without Figma stealing focus
+
+Figma (Chromium) throttles rendering when its window is backgrounded, which makes `export_node_as_image` time out. Fix: launch Figma with throttling disabled.
+
+- Double-click **`Start-FigmaBg.vbs`** (or make a desktop shortcut to it). It finds the current Figma, launches it with the right flags, and minimizes it.
+- Run the plugin once (channel stays `figma`).
+- Image export now works while Figma is minimized / not focused — nothing pops to the foreground.
+
+## Export images without the MCP server (raw WebSocket)
+
+```bash
+node _export_node.cjs figma "<nodeId>" 2 out.png ws://localhost:3055
+```
+`<nodeId>` looks like `15:6239` (from the Figma URL `node-id=15-6239`); `2` is the scale. Saves a PNG to `out.png`.
+
+## Remote access (Cloudflare tunnel)
+
+Expose the relay to the internet (ephemeral, no account needed):
+```bash
+cloudflared tunnel --url http://localhost:3055
+```
+You get a `https://<random>.trycloudflare.com` URL. A remote MCP client connects with:
+```bash
+bunx cursor-talk-to-figma-mcp@latest --server=<random>.trycloudflare.com
+```
+then `join_channel("figma")`.
+
+> ⚠️ **No authentication.** Anyone who has the tunnel URL + channel name can read and modify your file. Use it briefly and stop the tunnel when done. The quick-tunnel URL changes on every restart.
+
+## Notes
+
+- The **"Export All" plugin** (`figma-export-plugin/`) renders *every* container (frames, components, groups, instances, sections). On large files that is thousands of images and a big ZIP, and can be slow. For specific screens prefer targeted `_export_node.cjs`.
+
+---
+
+# Talk to Figma MCP (upstream docs)
 
 This project implements a Model Context Protocol (MCP) integration between AI agent (Cursor, Claude Code) and Figma, allowing AI agent to communicate with Figma for reading designs and modifying them programmatically.
 

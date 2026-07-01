@@ -1,0 +1,9 @@
+{
+  "name": "Export All — PNG + index",
+  "id": "figma-export-all-png-index",
+  "api": "1.0.0",
+  "main": "code.js",
+  "ui": "ui.html",
+  "editorType": ["figma"],
+  "documentAccess": "dynamic-page"
+}
