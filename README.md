@@ -39,9 +39,11 @@ Your MCP client then does `join_channel("figma")` and uses the tools.
 
 Figma (Chromium) throttles rendering when its window is backgrounded, which makes `export_node_as_image` time out. Fix: launch Figma with throttling disabled.
 
-- Double-click **`Start-FigmaBg.vbs`** (or make a desktop shortcut to it). It finds the current Figma, launches it with the right flags, and minimizes it.
+- Double-click **`Start-FigmaBg.vbs`** (or make a desktop shortcut to it). It finds the current Figma, launches it with the anti-throttling flags, and pushes the window to the back (unfocused) — out of the way, without stealing focus.
 - Run the plugin once (channel stays `figma`).
-- Image export now works while Figma is minimized / not focused — nothing pops to the foreground.
+- Image export now works while Figma sits behind your other windows.
+
+> **Keep Figma open, don't minimize it.** With the flags, an *occluded* (behind other windows, or on another virtual desktop) Figma renders reliably. A **minimized** window still gets its renderer suspended even with the flags, so export becomes flaky (works only after retries; fails over a laggy tunnel). The launcher therefore sends the window to the back instead of minimizing. Over a tunnel, also prefer running exports on the host machine — added latency makes the flaky/minimized case worse.
 
 ## Download node images straight to files (`figma-save.mjs`)
 

@@ -13,9 +13,18 @@ Add-Type @"
 using System; using System.Runtime.InteropServices;
 public class FB {
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int n);
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
 }
 "@
-$SW_MINIMIZE = 6
+# Send window to the BOTTOM of the z-order without activating it.
+# NOTE: we intentionally do NOT minimize — a minimized Figma window gets its
+# renderer suspended (image export becomes flaky) even with the flags below.
+# "Open but behind everything, unfocused" keeps rendering reliable while staying
+# out of the way and never stealing focus.
+$HWND_BOTTOM   = [IntPtr]1
+$SWP_NOSIZE    = 0x0001
+$SWP_NOMOVE    = 0x0002
+$SWP_NOACTIVATE= 0x0010
 
 $flags = @(
   "--disable-renderer-backgrounding",
@@ -33,14 +42,15 @@ if (-not (Get-Process -Name Figma -ErrorAction SilentlyContinue)) {
   Start-Process -FilePath $exe.FullName -ArgumentList $flags
 }
 
-# 3. Wait for the window, then minimize it (up to ~40s).
+# 3. Wait for the window, then push it to the back (not minimized), up to ~40s.
 $deadline = (Get-Date).AddSeconds(40)
 while ((Get-Date) -lt $deadline) {
   $p = Get-Process -Name Figma -ErrorAction SilentlyContinue |
        Where-Object { $_.MainWindowTitle -ne "" } | Select-Object -First 1
   if ($p) {
     Start-Sleep -Milliseconds 800
-    [FB]::ShowWindow($p.MainWindowHandle, $SW_MINIMIZE) | Out-Null
+    [FB]::SetWindowPos($p.MainWindowHandle, $HWND_BOTTOM, 0, 0, 0, 0,
+                       ($SWP_NOSIZE -bor $SWP_NOMOVE -bor $SWP_NOACTIVATE)) | Out-Null
     break
   }
   Start-Sleep -Milliseconds 500
