@@ -18,6 +18,7 @@ Fork of [sonnylazuardi/cursor-talk-to-figma-mcp](https://github.com/sonnylazuard
 | `src/cursor_mcp_plugin/` | Figma plugin (the bridge) — fixed channel `figma` |
 | `Start-FigmaBg.ps1` / `Start-FigmaBg.vbs` | Windows launcher: Figma in background, no throttling, minimized |
 | `figma-save.mjs` | **Download node renders to PNG files** — zero deps, batch, local or via tunnel |
+| `figma-cmd.mjs` | **Run any plugin command, write JSON result to a file** — get info without the MCP server |
 | `_export_node.cjs` | Older single-node PNG exporter via raw WS (needs `bun install`) |
 | `_verify.cjs`, `_export_probe.cjs` | Raw-WS test / diagnostic clients |
 | `figma-export-plugin/` | Standalone "Export All" plugin (PNG + SVG + images + JSON → ZIP) |
@@ -90,6 +91,36 @@ Options: `--server=` (host or `ws(s)://` url, default `ws://localhost:3055`), `-
 node _export_node.cjs figma "15:6239" 2 out.png ws://localhost:3055
 ```
 </details>
+
+## Query Figma info without the MCP server (`figma-cmd.mjs`)
+
+Same idea as `figma-save.mjs`, but for **data**: it runs any plugin command and writes the JSON result to a file (or stdout). Zero deps, local or via tunnel. Use this when the MCP server is unavailable (e.g. bound to a dead tunnel) but you still need node properties, styles, text, geometry, etc.
+
+```bash
+# whole document / pages  ->  stdout
+node figma-cmd.mjs get_document_info
+
+# one node's full JSON  ->  file
+node figma-cmd.mjs get_node_info --params='{"nodeId":"351:5563"}' --out=out/banner.json
+
+# through a tunnel
+node figma-cmd.mjs get_node_info --params='{"nodeId":"351:5563"}' --server=<random>.trycloudflare.com
+```
+
+Batch — many requests from one file into many result files:
+
+```bash
+node figma-cmd.mjs --batch=requests.json
+```
+```json
+[
+  { "command": "get_document_info", "out": "out/doc.json" },
+  { "command": "get_node_info", "params": { "nodeId": "351:5563" }, "out": "out/banner.json" },
+  { "command": "scan_text_nodes", "params": { "nodeId": "351:5563" }, "out": "out/banner-text.json" }
+]
+```
+
+Common read commands: `get_document_info`, `get_selection`, `get_node_info {nodeId}`, `get_nodes_info {nodeIds}`, `read_my_design`, `get_styles`, `get_local_components`, `get_annotations`, `scan_text_nodes {nodeId}`, `scan_nodes_by_types {nodeId,types}`, `get_reactions {nodeIds}`, `get_instance_overrides`. (For rendered PNGs use `figma-save.mjs`.) Full list in the file header.
 
 ## Remote access (Cloudflare tunnel)
 
