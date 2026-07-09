@@ -128,6 +128,8 @@ async function handleCommand(command, params) {
   switch (command) {
     case "get_document_info":
       return await getDocumentInfo();
+    case "get_pages_info":
+      return await getPagesInfo(params);
     case "get_selection":
       return await getSelection();
     case "get_node_info":
@@ -186,6 +188,8 @@ async function handleCommand(command, params) {
       return await setAnnotation(params);
     case "scan_nodes_by_types":
       return await scanNodesByTypes(params);
+    case "scan_all_pages_by_types":
+      return await scanAllPagesByTypes(params);
     case "set_multiple_annotations":
       return await setMultipleAnnotations(params);
     case "get_instance_overrides":
@@ -285,6 +289,70 @@ async function getDocumentInfo() {
         childCount: page.children.length,
       },
     ],
+  };
+}
+
+function getBasicNodeInfo(node, includeChildren) {
+  const bbox = "absoluteBoundingBox" in node ? node.absoluteBoundingBox : null;
+  const info = {
+    id: node.id,
+    name: node.name,
+    type: node.type,
+    visible: "visible" in node ? node.visible : true,
+  };
+
+  if (bbox) {
+    info.absoluteBoundingBox = {
+      x: bbox.x,
+      y: bbox.y,
+      width: bbox.width,
+      height: bbox.height,
+    };
+  } else if ("x" in node && "y" in node && "width" in node && "height" in node) {
+    info.absoluteBoundingBox = {
+      x: node.x,
+      y: node.y,
+      width: node.width,
+      height: node.height,
+    };
+  }
+
+  if ("children" in node) {
+    info.childCount = node.children.length;
+    if (includeChildren) {
+      info.children = node.children.map((child) => getBasicNodeInfo(child, false));
+    }
+  }
+
+  return info;
+}
+
+async function getPagesInfo(params = {}) {
+  const { includeTopLevelChildren = true } = params || {};
+  const pages = figma.root.children;
+  const result = [];
+
+  for (const page of pages) {
+    await page.loadAsync();
+    result.push({
+      id: page.id,
+      name: page.name,
+      type: page.type,
+      childCount: page.children.length,
+      children: includeTopLevelChildren
+        ? page.children.map((node) => getBasicNodeInfo(node, false))
+        : undefined,
+    });
+  }
+
+  return {
+    success: true,
+    count: result.length,
+    currentPage: {
+      id: figma.currentPage.id,
+      name: figma.currentPage.name,
+    },
+    pages: result,
   };
 }
 
@@ -2713,6 +2781,91 @@ async function scanNodesByTypes(params) {
 }
 
 /**
+ * Scan all pages for nodes with specific types.
+ * @param {Object} params - Parameters object
+ * @param {Array<string>} params.types - Array of node types to find
+ * @param {number} params.maxResultsPerPage - Optional cap per page
+ * @param {boolean} params.includeInvisible - Include invisible nodes when true
+ * @returns {Object} - Object containing found nodes across pages
+ */
+async function scanAllPagesByTypes(params) {
+  const {
+    types = [],
+    maxResultsPerPage = 5000,
+    includeInvisible = false,
+    commandId = generateCommandId(),
+  } = params || {};
+
+  if (!types || types.length === 0) {
+    throw new Error("No types specified to search for");
+  }
+
+  const pages = figma.root.children;
+  const allMatches = [];
+
+  sendProgressUpdate(
+    commandId,
+    "scan_all_pages_by_types",
+    "started",
+    0,
+    pages.length,
+    0,
+    `Scanning ${pages.length} pages for types: ${types.join(", ")}`,
+    null
+  );
+
+  for (let pageIndex = 0; pageIndex < pages.length; pageIndex++) {
+    const page = pages[pageIndex];
+    await page.loadAsync();
+
+    const pageMatches = [];
+    await findNodesByTypesWithMetadata(
+      page,
+      types,
+      page,
+      pageMatches,
+      [],
+      includeInvisible,
+      maxResultsPerPage
+    );
+
+    allMatches.push(...pageMatches);
+
+    const progress = Math.round(((pageIndex + 1) / pages.length) * 100);
+    sendProgressUpdate(
+      commandId,
+      "scan_all_pages_by_types",
+      "in_progress",
+      progress,
+      pages.length,
+      pageIndex + 1,
+      `Scanned ${page.name}: ${pageMatches.length} matching nodes`,
+      { pageId: page.id, pageName: page.name, count: pageMatches.length }
+    );
+  }
+
+  sendProgressUpdate(
+    commandId,
+    "scan_all_pages_by_types",
+    "completed",
+    100,
+    pages.length,
+    pages.length,
+    `Scan complete. Found ${allMatches.length} matching nodes across ${pages.length} pages.`,
+    { count: allMatches.length }
+  );
+
+  return {
+    success: true,
+    message: `Found ${allMatches.length} matching nodes across ${pages.length} pages.`,
+    pageCount: pages.length,
+    count: allMatches.length,
+    matchingNodes: allMatches,
+    searchedTypes: types,
+  };
+}
+
+/**
  * Helper function to recursively find nodes with specific types
  * @param {SceneNode} node - The root node to start searching from
  * @param {Array<string>} types - Array of node types to find
@@ -2743,6 +2896,55 @@ async function findNodesByTypes(node, types, matchingNodes = []) {
   if ("children" in node) {
     for (const child of node.children) {
       await findNodesByTypes(child, types, matchingNodes);
+    }
+  }
+}
+
+async function findNodesByTypesWithMetadata(
+  node,
+  types,
+  page,
+  matchingNodes = [],
+  pathParts = [],
+  includeInvisible = false,
+  maxResults = 5000
+) {
+  if (matchingNodes.length >= maxResults) return;
+  if (!includeInvisible && "visible" in node && node.visible === false) return;
+
+  const nodePath = node.type === "PAGE" ? [] : pathParts.concat(node.name || `Unnamed ${node.type}`);
+
+  if (types.includes(node.type)) {
+    const bbox = "absoluteBoundingBox" in node ? node.absoluteBoundingBox : null;
+    matchingNodes.push({
+      id: node.id,
+      name: node.name || `Unnamed ${node.type}`,
+      type: node.type,
+      pageId: page.id,
+      pageName: page.name,
+      path: nodePath.join(" > "),
+      bbox: {
+        x: bbox ? bbox.x : (typeof node.x === "number" ? node.x : 0),
+        y: bbox ? bbox.y : (typeof node.y === "number" ? node.y : 0),
+        width: bbox ? bbox.width : (typeof node.width === "number" ? node.width : 0),
+        height: bbox ? bbox.height : (typeof node.height === "number" ? node.height : 0),
+      },
+      childCount: "children" in node ? node.children.length : 0,
+    });
+  }
+
+  if ("children" in node) {
+    for (const child of node.children) {
+      if (matchingNodes.length >= maxResults) break;
+      await findNodesByTypesWithMetadata(
+        child,
+        types,
+        page,
+        matchingNodes,
+        nodePath,
+        includeInvisible,
+        maxResults
+      );
     }
   }
 }

@@ -17,6 +17,7 @@
 //
 // Read commands (return JSON info):
 //   get_document_info                              whole document / pages
+//   get_pages_info     {includeTopLevelChildren?}  all pages + top-level nodes
 //   get_selection                                  current selection
 //   get_node_info      {nodeId}                    one node, full REST-shaped JSON
 //   get_nodes_info     {nodeIds:[...]}             several nodes
@@ -26,6 +27,7 @@
 //   get_annotations    {nodeId?, includeCategories?}
 //   scan_text_nodes    {nodeId}                    all text under a node (chunked)
 //   scan_nodes_by_types{nodeId, types:[...]}       find nodes by type
+//   scan_all_pages_by_types{types:[...]}           find nodes by type across all pages
 //   get_reactions      {nodeIds:[...]}             prototype reactions
 //   get_instance_overrides {nodeId?}
 // For rendered PNGs use figma-save.mjs instead (export_node_as_image returns base64).

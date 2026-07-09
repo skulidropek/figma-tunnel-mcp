@@ -101,10 +101,10 @@ const doc  = await figmaCall(host, "get_document_info");
 
 ## 4. Commands
 
-Read: `get_document_info`, `get_selection`, `get_node_info {nodeId}`, `get_nodes_info {nodeIds}`,
+Read: `get_document_info`, `get_pages_info {includeTopLevelChildren?}`, `get_selection`, `get_node_info {nodeId}`, `get_nodes_info {nodeIds}`,
 `read_my_design`, `get_styles`, `get_local_components`, `get_annotations`,
 `scan_text_nodes {nodeId}`, `scan_nodes_by_types {nodeId,types}`, `get_reactions {nodeIds}`,
-`get_instance_overrides`.
+`scan_all_pages_by_types {types}`, `get_instance_overrides`.
 
 Render: `export_node_as_image {nodeId, scale}` → `{ imageData: <base64 png>, mimeType }`.
 
