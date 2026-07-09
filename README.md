@@ -9,6 +9,8 @@ Fork of [sonnylazuardi/cursor-talk-to-figma-mcp](https://github.com/sonnylazuard
 - **Raw-WebSocket helpers** — export/query nodes without even running the MCP server.
 - **"Export All" plugin** — one click dumps the whole file (PNG + SVG + original image fills + full layer JSON) into a single ZIP.
 
+**→ [GUIDE.md](GUIDE.md)** — how to use the bridge from your own scripts (ready CLIs, a copy-paste `figmaCall()` helper, and the raw wire protocol).
+
 ## What's in here
 
 | Path | What it is |
