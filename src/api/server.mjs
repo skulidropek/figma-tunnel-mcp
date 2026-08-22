@@ -361,6 +361,7 @@ const HTTP_ROUTES = [
   { method: "GET", path: "/v1/shares/{share_id}/status", summary: "Check whether Figma and the plugin are ready." },
   { method: "GET", path: "/v1/shares/{share_id}/capabilities", summary: "List supported Figma operations, modes, and example request bodies." },
   { method: "POST", path: "/v1/shares/{share_id}/{operation}", summary: "Execute one Figma operation using the JSON body as its parameters." },
+  { method: "GET", path: "/v1/shares/{share_id}/{topic}/llms.txt", summary: "Read documentation for one route or operation." },
   { method: "GET", path: "/v1/shares/{share_id}/document", summary: "Shortcut for get_document_info." },
   { method: "GET", path: "/v1/shares/{share_id}/selection", summary: "Shortcut for get_selection." },
   { method: "GET", path: "/v1/shares/{share_id}/nodes/{node_id}", summary: "Shortcut for get_node_info; URL-encode node_id." },
@@ -369,6 +370,48 @@ const HTTP_ROUTES = [
   { method: "GET", path: "/openapi.json", summary: "Read the machine-readable OpenAPI 3.1 contract." },
   { method: "GET", path: "/", summary: "Read the gateway landing text." },
 ];
+
+const ROUTE_DOCS = {
+  status: { method: "GET", path: "status", summary: "Check whether the Figma plugin is ready.", body: null },
+  capabilities: { method: "GET", path: "capabilities", summary: "List operations available to this share.", body: null },
+  document: { method: "GET", path: "document", summary: "Read document information.", body: null },
+  selection: { method: "GET", path: "selection", summary: "Read the current Figma selection.", body: null },
+  nodes: { method: "GET", path: "nodes/{node_id}", summary: "Read one node by its URL-encoded id.", body: null },
+};
+
+function documentationTopic(topic) {
+  if (ROUTE_DOCS[topic]) return { type: "route", name: topic, ...ROUTE_DOCS[topic] };
+  if (OPERATIONS[topic]) {
+    return {
+      type: "operation",
+      name: topic,
+      method: "POST",
+      path: topic,
+      summary: OPERATIONS[topic].summary,
+      body: OPERATIONS[topic].example,
+      mode: OPERATIONS[topic].mode,
+    };
+  }
+  return null;
+}
+
+function scopedLlmsUrl(base, topic = null) {
+  const root = `${base}/v1/shares/${shareId}`;
+  return topic ? `${root}/${encodeURIComponent(topic)}/llms.txt` : `${root}/llms.txt`;
+}
+
+function llmsUrlForRequest(req) {
+  const base = requestOrigin(req);
+  const pathname = new URL(req.url, base).pathname;
+  const apiMatch = pathname.match(/^\/v1\/shares\/([^/]+)(?:\/([^/]+))?/);
+  if (apiMatch && apiMatch[1] === shareId) {
+    const topic = apiMatch[2] ? decodeURIComponent(apiMatch[2]) : null;
+    return scopedLlmsUrl(base, topic && documentationTopic(topic) ? topic : null);
+  }
+  const shareMatch = pathname.match(/^\/s\/([^/]+)/);
+  if (shareMatch && shareMatch[1] === shareId) return scopedLlmsUrl(base);
+  return `${base}/llms.txt`;
+}
 
 function routeUrl(base, path, scopedShareId) {
   const rendered = scopedShareId ? path.replaceAll("{share_id}", scopedShareId) : path;
@@ -384,7 +427,7 @@ function llmsText(base, scopedShareId = null) {
     .map(({ method, path, summary }) => `- \`${method} ${routeUrl(base, path, scopedShareId)}\` — ${summary}`)
     .join("\n");
   const operationLines = Object.entries(OPERATIONS)
-    .map(([name, meta]) => `- \`${name}\` (${meta.mode}) — ${meta.summary} Example \`params\`: \`${JSON.stringify(meta.example)}\``)
+    .map(([name, meta]) => `- \`${name}\` (${meta.mode}) — ${meta.summary} Body: \`${JSON.stringify(meta.example)}\`. Docs: \`${apiRoot}/${name}/llms.txt\``)
     .join("\n");
 
   return `# Figma HTTP API — llms.txt
@@ -489,6 +532,47 @@ ${operationLines}
 `;
 }
 
+function routeLlmsText(base, topic) {
+  const docs = documentationTopic(topic);
+  if (!docs) {
+    throw new GatewayError("documentation_not_found", `No route documentation exists for '${topic}'.`, 404);
+  }
+  const apiRoot = `${base}/v1/shares/${shareId}`;
+  const routeUrl = `${apiRoot}/${docs.path}`;
+  const bodySection = docs.body === null
+    ? "This route has no request body."
+    : `Send the operation parameters directly as JSON:\n\n\`\`\`json\n${JSON.stringify(docs.body, null, 2)}\n\`\`\``;
+  const writeSection = docs.mode === "write"
+    ? "This is a write operation. Send a stable `Idempotency-Key` header."
+    : "No idempotency header is required.";
+  return `# ${docs.name} — route llms.txt
+
+> Documentation for this route only.
+
+- Parent share documentation: \`${scopedLlmsUrl(base)}\`
+- This documentation: \`${scopedLlmsUrl(base, topic)}\`
+- Method: \`${docs.method}\`
+- URL: \`${routeUrl}\`
+- Access mode: \`${accessMode}\`
+
+## Purpose
+
+${docs.summary}
+
+## Request
+
+${bodySection}
+
+${writeSection}
+
+Optional query parameter \`timeout_ms\` applies to operation routes and is clamped to 1000-120000 milliseconds.
+
+## Response
+
+Success returns \`200\` with JSON. Errors include the nearest relevant \`llms_url\` so the caller can recover from the current route context.
+`;
+}
+
 function shareManifest(base, status) {
   const shareUrl = `${base}/s/${shareId}`;
   const apiRoot = `${base}/v1/shares/${shareId}`;
@@ -543,6 +627,7 @@ function openApi(base) {
       "/s/{share_id}": { get: { summary: "Resolve a capability share", parameters: [{ name: "share_id", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "Markdown, JSON, or HTML share document" } } } },
       "/s/{share_id}/llms.txt": { get: { summary: "Read the complete share-scoped agent specification", parameters: [{ name: "share_id", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "Markdown llms.txt specification" } } } },
       "/v1/shares/{share_id}/llms.txt": { get: { summary: "Alias of the share-scoped agent specification", responses: { "200": { description: "Markdown llms.txt specification" } } } },
+      "/v1/shares/{share_id}/{topic}/llms.txt": { get: { summary: "Read documentation for one route or operation", parameters: [{ name: "share_id", in: "path", required: true, schema: { type: "string" } }, { name: "topic", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "Route-specific Markdown llms.txt" }, "404": { description: "No documentation exists for this topic" } } } },
       "/v1/shares/{share_id}/status": { get: { summary: "Check Figma readiness", responses: { "200": { description: "Readiness state" } } } },
       "/v1/shares/{share_id}/capabilities": { get: { summary: "List operation names, modes, and example bodies", responses: { "200": { description: "Available operations" } } } },
       "/v1/shares/{share_id}/document": { get: { summary: "Read document info", responses: { "200": { description: "Figma document info" } } } },
@@ -559,7 +644,7 @@ function assertShare(pathId) {
 
 function operationMeta(operation) {
   const meta = OPERATIONS[operation];
-  if (!meta) throw new GatewayError("unknown_operation", `No operation named '${operation}' was found. It may be documented in /llms.txt.`, 404);
+  if (!meta) throw new GatewayError("unknown_operation", `No operation named '${operation}' was found. Use the route-scoped llms_url to discover available operations.`, 404);
   if (meta.mode === "write" && accessMode !== "write") throw new GatewayError("read_only", "This share does not permit writes.", 403);
   return meta;
 }
@@ -668,6 +753,13 @@ async function route(req, res) {
     return sendText(res, 200, llmsText(base, shareId), "text/markdown; charset=utf-8", { Link: discoveryLink });
   }
 
+  const topicLlmsMatch = url.pathname.match(/^\/v1\/shares\/([^/]+)\/([^/]+)\/llms\.txt\/?$/);
+  if (req.method === "GET" && topicLlmsMatch) {
+    assertShare(topicLlmsMatch[1]);
+    const topic = decodeURIComponent(topicLlmsMatch[2]);
+    return sendText(res, 200, routeLlmsText(base, topic), "text/markdown; charset=utf-8", { Link: discoveryLink });
+  }
+
   const shareMatch = url.pathname.match(/^\/s\/([^/]+)(?:\.md)?\/?$/);
   if (req.method === "GET" && shareMatch) {
     assertShare(shareMatch[1].replace(/\.md$/, ""));
@@ -690,7 +782,12 @@ async function route(req, res) {
       return sendJson(res, 200, {
         access_mode: accessMode,
         operation_url_template: `${base}/v1/shares/${shareId}/{operation}`,
-        operations: Object.entries(OPERATIONS).map(([name, value]) => ({ name, ...value })),
+        operations: Object.entries(OPERATIONS).map(([name, value]) => ({
+          name,
+          ...value,
+          url: `${base}/v1/shares/${shareId}/${name}`,
+          llms_url: scopedLlmsUrl(base, name),
+        })),
       }, { Link: discoveryLink });
     }
     if (req.method === "GET" && action === "document") return sendJson(res, 200, await executeOperation("get_document_info"), { Link: discoveryLink });
@@ -709,7 +806,7 @@ async function route(req, res) {
     const operation = decodeURIComponent(operationMatch[2]);
     operationMeta(operation);
     if (req.method !== "POST") {
-      throw new GatewayError("method_not_allowed", `Use POST for '${operation}'. See /llms.txt for the request format.`, 405);
+      throw new GatewayError("method_not_allowed", `Use POST for '${operation}'. Read the route-scoped llms_url for its request format.`, 405);
     }
     const body = await readJson(req);
     if (!body || typeof body !== "object" || Array.isArray(body)) {
@@ -733,7 +830,7 @@ async function route(req, res) {
     return sendText(res, 200, "Figma HTTP API\n\nGive an agent a /s/<share_id> URL. See /llms.txt.\n");
   }
 
-  throw new GatewayError("not_found", "No data was found for this route. The route or operation may be documented in /llms.txt.", 404);
+  throw new GatewayError("not_found", "No data was found for this route. Use the nearest llms_url to continue from this route context.", 404);
 }
 
 const server = http.createServer((req, res) => {
@@ -744,12 +841,13 @@ const server = http.createServer((req, res) => {
     const headers = req.url?.startsWith("/local/control/") && isLoopbackControlRequest(req)
       ? controlHeaders(req)
       : {};
+    const helpUrl = llmsUrlForRequest(req);
     sendJson(res, gatewayError.httpStatus, {
       ok: false,
       error: gatewayError.code,
       detail: gatewayError.message,
-      hint: "The route or operation you need may be documented in /llms.txt.",
-      llms_url: `${requestOrigin(req)}/llms.txt`,
+      hint: "Read llms_url for documentation that matches the current route context.",
+      llms_url: helpUrl,
       ...gatewayError.extra,
     }, headers);
   });

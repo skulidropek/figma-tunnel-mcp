@@ -54,6 +54,8 @@ The main routes are:
 |---|---|---|
 | `GET` | `/s/{secret}` | Discover exact URLs and current state |
 | `GET` | `/s/{secret}/llms.txt` | Complete live API instructions |
+| `GET` | `/v1/shares/{secret}/llms.txt` | Documentation for this share |
+| `GET` | `/v1/shares/{secret}/{topic}/llms.txt` | Documentation for one route or operation |
 | `GET` | `/v1/shares/{secret}/status` | Check readiness |
 | `GET` | `/v1/shares/{secret}/capabilities` | List available Figma operations |
 | `POST` | `/v1/shares/{secret}/{operation}` | Execute an operation; the body contains its parameters |
@@ -68,7 +70,7 @@ Content-Type: application/json
 {}
 ```
 
-Write requests also require an `Idempotency-Key` header. The live `llms.txt` contains the exact URLs, operation list, request bodies, permissions, and error model. Unknown routes return an error with the global `/llms.txt` URL.
+Write requests also require an `Idempotency-Key` header. Documentation is hierarchical: service errors link to `/llms.txt`, share errors link to `/v1/shares/{secret}/llms.txt`, and known route errors link to that route's own `llms.txt`.
 
 ## Security
 

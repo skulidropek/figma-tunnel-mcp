@@ -34,4 +34,5 @@ There is no build step. The plugin JavaScript and HTML are runtime artifacts and
 - Keep the relay loopback-only; never expose port `3055`.
 - Read operations work in both access modes. Write operations require write mode and `Idempotency-Key`.
 - Preserve stable JSON error bodies and the generated `llms.txt`/OpenAPI descriptions when routes change.
+- Error responses must link to the nearest valid documentation scope: service, share, or individual route/operation.
 - Preserve progress updates for long plugin work.
