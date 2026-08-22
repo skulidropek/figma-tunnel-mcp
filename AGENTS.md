@@ -1,79 +1,37 @@
-# AGENTS.md
+# Repository guidance
 
-This file provides guidance to Claude Code agents (claude.ai/code) when working with code in this repository.
+## Purpose
 
-## Project Overview
-
-MCP (Model Context Protocol) server that bridges AI agents (Cursor, Claude Code) with Figma. Three components communicate in a pipeline:
-
-```
-Claude Code / Cursor ←(stdio)→ MCP Server ←(WebSocket)→ WebSocket Relay ←(WebSocket)→ Figma Plugin
-```
-
-## Build & Development Commands
-
-```bash
-bun install              # Install dependencies
-bun run build            # Build MCP server (tsup → dist/)
-bun run dev              # Build in watch mode
-bun socket               # Start WebSocket relay server (port 3055)
-bun run start            # Run built MCP server
-bun setup                # Full setup (install + write .cursor/mcp.json + .mcp.json)
-```
-
-There is no test suite or linter configured.
+This project exposes the currently open Figma document through a small HTTP API. Agents receive one secret share URL, read its `llms.txt`, and use `GET` and `POST` requests.
 
 ## Architecture
 
-### MCP Server (`src/talk_to_figma_mcp/server.ts`)
-The main server implementing the MCP protocol via `@modelcontextprotocol/sdk`. Exposes 50+ tools (create shapes, modify text, manage layouts, export images, etc.) and several AI prompts (design strategies). Communicates with the AI agent over stdio and with the WebSocket relay via `ws`. Each request gets a UUID, is tracked in a `pendingRequests` Map with timeout/promise callbacks, and resolves when the plugin responds.
-
-### WebSocket Relay (`src/socket.ts`)
-Lightweight Bun WebSocket server on port 3055 (configurable via `PORT` env). Routes messages between MCP server and Figma plugin using channel-based isolation. Clients call `join` to enter a channel; messages broadcast only within the same channel.
-
-### Figma Plugin (`src/cursor_mcp_plugin/`)
-Runs inside Figma. `code.js` is the plugin main thread handling 30+ commands via a dispatcher. `ui.html` is the plugin UI for WebSocket connection management. `manifest.json` declares permissions (dynamic-page access, localhost network). The plugin is **not built/bundled** — `code.js` is written directly as the runtime artifact.
-
-## Key Patterns
-
-- **Colors**: Figma uses RGBA 0-1 range. The MCP tools accept 0-1 floats and the filter converts to hex for display.
-- **Logging**: All logs go to stderr. Stdout is reserved for MCP protocol messages.
-- **Timeouts**: 30s default per command. Progress updates from the plugin reset the inactivity timer.
-- **Chunking**: Large operations (scanning 100+ nodes) are chunked with progress updates to prevent Figma UI freezing.
-- **Reconnection**: WebSocket auto-reconnects after 2 seconds on disconnect.
-- **Zod validation**: All tool parameters are validated with Zod schemas.
-
-## Setup
-
-1. Run `bun setup` — installs dependencies and writes MCP config for both Cursor (`.cursor/mcp.json`) and Claude Code (`.mcp.json`)
-2. `bun socket` in one terminal (WebSocket relay on port 3055)
-3. In Figma: Plugins → Development → Link existing plugin → select `src/cursor_mcp_plugin/manifest.json`
-4. Run plugin in Figma, join a channel, then use tools from Cursor or Claude Code
-
-The MCP config written by `bun setup` uses the published package:
-
-```json
-{
-  "mcpServers": {
-    "TalkToFigma": {
-      "command": "bunx",
-      "args": ["cursor-talk-to-figma-mcp@latest"]
-    }
-  }
-}
+```text
+Agent → HTTP API (:8765) → loopback relay (:3055) → Figma API Plugin
 ```
 
-You can also add it manually for Claude Code via the CLI:
+- `src/api/server.mjs` owns all public routes, access control, idempotency, live documentation, and local plugin-management routes.
+- `src/relay/server.js` is an internal Bun WebSocket relay bound to `127.0.0.1`.
+- `src/plugin/` runs inside Figma and executes the command dispatcher in `code.js`.
+- `scripts/` contains the Windows bootstrap and service controllers.
+- `start.cmd` is the only user-facing start command on Windows.
 
-```bash
-claude mcp add TalkToFigma -- bunx cursor-talk-to-figma-mcp@latest
+## Development checks
+
+```powershell
+node --check .\src\api\server.mjs
+node --check .\src\api\health.mjs
+node --check .\src\relay\server.js
+.\start.cmd
 ```
 
-## Agent Notes
+There is no build step. The plugin JavaScript and HTML are runtime artifacts and must remain directly executable by Figma.
 
-- Always call `join_channel` before issuing any Figma commands
-- Call `get_document_info` first to understand the design structure
-- Use `read_my_design` or `get_selection` before making modifications
-- Batch operations (`set_multiple_text_contents`, `delete_multiple_nodes`, `set_multiple_annotations`) are preferred over repeated single-node calls for performance
-- All MCP tool parameters are Zod-validated; invalid inputs return structured errors
-- The plugin and relay must both be running before any tool calls succeed
+## Rules
+
+- Keep the public interface HTTP-only.
+- Keep `/local/control/*` loopback-only and inaccessible through Cloudflare.
+- Keep the relay loopback-only; never expose port `3055`.
+- Read commands work in both access modes. Write commands require write mode and `Idempotency-Key`.
+- Preserve stable JSON error bodies and the generated `llms.txt`/OpenAPI descriptions when routes change.
+- Prefer batch operations for large changes and progress updates for long plugin work.

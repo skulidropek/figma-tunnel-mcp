@@ -1,179 +1,91 @@
-# Figma CLI HTTP Gateway
+# Figma HTTP API
 
-Give an AI agent one share URL. The agent reads the URL and `/llms.txt`, then controls the currently open Figma file with ordinary `GET` and `POST` requests from a shell. No MCP configuration is required.
+Share the currently open Figma file with an AI agent through one HTTPS URL. The agent reads `llms.txt` and uses ordinary `GET` and `POST` requests.
 
 ```text
-Agent (curl / fetch / Invoke-RestMethod)
-  │ HTTPS GET/POST
-  ▼
-Public HTTP gateway (:8765 through Cloudflare)
-  │ localhost WebSocket
-  ▼
-Local relay (:3055) ↔ Figma plugin ↔ open Figma file
+AI agent
+   │ HTTPS API
+   ▼
+Local API server (:8765) ← Cloudflare Tunnel
+   │ local WebSocket
+   ▼
+Figma API Plugin ↔ open Figma file
 ```
 
-The WebSocket relay is an internal implementation detail. It is not exposed to the agent.
+The WebSocket relay is an internal transport. It is not exposed publicly and is not an interface for agents.
 
 ## Start on Windows
 
-Prerequisites: Figma Desktop, Node.js, Bun, and Cloudflared.
+Requirements: Figma Desktop, Node.js, Bun, and Cloudflared.
 
-1. Run `bun install` once.
-2. In Figma, import `src/cursor_mcp_plugin/manifest.json` as a development plugin once.
-3. Start the complete stack with one command:
+1. In Figma, import `src/plugin/manifest.json` as a development plugin once.
+2. Start everything with one command:
 
    ```powershell
-   .\figma-up.cmd
+   .\start.cmd
    ```
 
-4. The command starts Figma, attempts to open the plugin automatically, waits for a real bridge response, and leaves the watchdog running. Continue in the plugin's **Share** tab.
+The command starts the internal relay, HTTP API, Figma, Cloudflare Tunnel, and the plugin watchdog. It then tries to open the plugin and verifies that the current document answers.
 
-`share-url.txt` remains available as a CLI fallback.
+Nothing is installed in Windows Startup. Re-running the command is safe and only repairs missing services.
 
-Hidden double-click alternative: `Start-FigmaCli.vbs`.
+## Plugin controls
 
-Direct PowerShell alternative:
+After the server is running, normal management happens in the Figma plugin:
 
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\figma-cli-up.ps1
-```
+- API, Figma, and tunnel status;
+- read-only or read/write access;
+- copy/open share URL and scoped `llms.txt`;
+- start, stop, or replace the Cloudflare quick tunnel;
+- rotate the secret share URL;
+- repair the local stack.
 
-The one-command bootstrap starts or repairs:
+## Public API
 
-- the localhost relay on port `3055`;
-- the HTTP gateway on `127.0.0.1:8765`;
-- Figma with Chromium background throttling disabled;
-- the Figma plugin watchdog;
-- a Cloudflare quick tunnel pointing to the HTTP gateway, not the WebSocket relay.
-
-If an editor file is open, the command uses Figma's **Run last plugin** shortcut and Actions search to connect the development plugin automatically. On the one-time first installation, import the manifest and run the plugin once so Figma knows it; no manual plugin launch is needed on later utility starts.
-
-Nothing is added to Windows Startup.
-
-## Control everything from the Figma plugin
-
-After the one-time launcher bootstrap, the plugin UI controls the local sharing stack:
-
-- live Gateway, Figma bridge, and Cloudflare tunnel status;
-- read-only or read/write public access;
-- copy/open buttons for the agent share URL and scoped `llms.txt`;
-- start and stop public access;
-- create a new Cloudflare quick-tunnel hostname;
-- rotate the secret share id, immediately invalidating old share URLs;
-- relay connection and persisted port diagnostics in the **Advanced** tab;
-- repair the local relay/Figma/tunnel stack from the **Advanced** tab.
-
-Figma plugins run in a browser sandbox and cannot start operating-system executables. For that reason, `Start-FigmaCli.vbs` remains the minimal bootloader that starts the local gateway, relay, Figma, and watchdog. Once those are running, normal settings and tunnel management happen inside the plugin.
-
-The management API is available only through loopback under `/local/control/*`. Requests received through Cloudflare are deliberately answered with `404`. Tunnel-enabled state and access mode are persisted under `.run/`, so the watchdog respects a tunnel that was stopped from the plugin.
-
-## What the agent receives
-
-The share link has this shape:
+Give the agent only the generated share URL:
 
 ```text
-https://<random>.trycloudflare.com/s/<capability-id>
+https://<host>.trycloudflare.com/s/<secret>
 ```
 
-`curl` receives a Markdown bootstrap with exact API URLs:
+The main routes are:
 
-```bash
-SHARE_URL='https://.../s/...'
-curl -fsSL "$SHARE_URL"
-curl -fsSL -H 'Accept: application/json' "$SHARE_URL"
+| Method | Route | Purpose |
+|---|---|---|
+| `GET` | `/s/{secret}` | Discover exact URLs and current state |
+| `GET` | `/s/{secret}/llms.txt` | Complete live API instructions |
+| `GET` | `/v1/shares/{secret}/status` | Check readiness |
+| `GET` | `/v1/shares/{secret}/capabilities` | List available Figma commands |
+| `POST` | `/v1/shares/{secret}/command` | Execute one command |
+| `POST` | `/v1/shares/{secret}/batch` | Execute a sequential batch |
+| `GET` | `/openapi.json` | OpenAPI 3.1 contract |
+
+Example read request:
+
+```http
+POST /v1/shares/{secret}/command
+Content-Type: application/json
+
+{"command":"get_document_info","params":{}}
 ```
 
-The HTML representation links to the share-scoped `/s/{share_id}/llms.txt` and `/openapi.json`. The JSON representation contains absolute `instructions_url`, `status_url`, `capabilities_url`, `command_url`, and `batch_url` fields. The scoped `llms.txt` is generated by the running gateway and includes concrete URLs, a complete route index, request/response contracts, errors, and every currently supported Figma command.
-
-## HTTP API
-
-```text
-GET  /s/{share_id}
-GET  /s/{share_id}/llms.txt
-GET  /llms.txt
-GET  /openapi.json
-GET  /v1/shares/{share_id}/llms.txt
-GET  /v1/shares/{share_id}/status
-GET  /v1/shares/{share_id}/capabilities
-GET  /v1/shares/{share_id}/document
-GET  /v1/shares/{share_id}/selection
-GET  /v1/shares/{share_id}/nodes/{node_id}
-POST /v1/shares/{share_id}/command
-POST /v1/shares/{share_id}/batch
-```
-
-The share, scoped documentation, and API routes accept an optional trailing slash.
-
-Read example:
-
-```bash
-curl -fsSL -X POST "$COMMAND_URL" \
-  -H 'Content-Type: application/json' \
-  -d '{"command":"get_node_info","params":{"nodeId":"1:2"}}'
-```
-
-Write example:
-
-```bash
-curl -fsSL -X POST "$COMMAND_URL" \
-  -H 'Content-Type: application/json' \
-  -H 'Idempotency-Key: 18ef5a0e-755a-4a32-bdf4-52e028d6467a' \
-  -d '{"command":"set_text_content","params":{"nodeId":"1:2","text":"Updated"}}'
-```
-
-Every write requires `Idempotency-Key`. Retrying the same write with the same key returns the saved response; reusing the key with a different body returns `409 idempotency_conflict`.
-
-Call `/capabilities` for the current command list, access mode, descriptions, and example parameter objects.
-
-## Discovery contract
-
-The intended agent flow is:
-
-1. Fetch the exact share URL.
-2. Read `/llms.txt` or the Markdown returned by the share.
-3. Call `status_url`; continue only when the state is `ready`.
-4. Call `capabilities_url`.
-5. Inspect the document before changing it.
-6. Use `POST command_url` for reads or writes.
-7. Read the affected nodes again and render when visual verification matters.
-
-Stable gateway errors include `not_found`, `relay_offline`, `plugin_offline`, `command_timeout`, `figma_error`, `read_only`, `idempotency_key_required`, and `idempotency_conflict`.
-
-## Background reliability
-
-`Start-FigmaBg.ps1` launches Figma with:
-
-```text
---disable-renderer-backgrounding
---disable-backgrounding-occluded-windows
---disable-background-timer-throttling
---disable-features=CalculateNativeWinOcclusion
-```
-
-Administrator rights are not required. Figma stays open behind other windows instead of minimized. The watchdog restores an accidentally minimized editor without activating it, starts the development plugin by exact name when necessary, and keeps the relay/gateway/tunnel stack healthy.
+Write requests also require an `Idempotency-Key` header. The live `llms.txt` contains the exact URLs, command list, request bodies, permissions, and error model.
 
 ## Security
 
-The share URL is a bearer capability. Anyone who receives it can use the permissions configured for the local gateway.
+- The random share URL is a bearer capability; anyone holding it gets the configured access.
+- Public access can be stopped immediately from the plugin.
+- Rotating the secret invalidates the previous share URL.
+- Management routes under `/local/control/*` accept only loopback plugin requests and return `404` through Cloudflare.
+- The internal relay binds only to `127.0.0.1`.
+- Access mode and tunnel state persist across server repairs.
 
-- The capability id is random and is not published in the global `/llms.txt` or `/openapi.json`. It is necessarily present in the share-scoped `/s/{share_id}/llms.txt`.
-- Responses use `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
-- The default local launcher currently creates a write-capable share.
-- Stop the tunnel when access is no longer needed.
-- For production, replace the quick tunnel with a stable authenticated gateway, expiry, revocation, and persistent idempotency storage.
+## Project files
 
-## Important files
-
-| Path | Purpose |
+| File | Purpose |
 |---|---|
-| `figma-http-server.mjs` | HTTP/CLI gateway |
-| `FigmaTunnelControl.ps1` | Local Cloudflare tunnel lifecycle controller used by the plugin |
-| `figma-up.cmd` / `figma-cli-up.ps1` / `Start-FigmaCli.vbs` | One-command on-demand full-stack launcher |
-| `src/socket.ts` | Localhost WebSocket relay |
-| `src/cursor_mcp_plugin/` | Figma plugin |
-| `FigmaMcpWatchdog.ps1` | Internal Figma/plugin watchdog; the legacy filename does not imply MCP is required |
-| `Start-FigmaBg.ps1` | Figma anti-throttling launcher |
-| `figma-cmd.mjs` | Direct localhost diagnostic client |
-| `figma-save.mjs` | Direct localhost render diagnostic client |
-
-The upstream MCP implementation remains in `src/talk_to_figma_mcp/` for repository compatibility, but it is not used by the share-link/CLI workflow.
+| `start.cmd` | Single user-facing start command |
+| `src/api/` | Public API server and health probe |
+| `src/relay/` | Loopback-only Figma transport |
+| `src/plugin/` | Figma development plugin |
+| `scripts/` | Windows bootstrap, watchdog, tunnel, and Figma launcher |

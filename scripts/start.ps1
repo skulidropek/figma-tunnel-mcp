@@ -1,18 +1,18 @@
-# figma-mcp-up.ps1 - legacy filename; brings the HTTP/CLI Figma stack up.
+# Starts the complete Figma HTTP API stack.
 #
-#   * relay        - `bun socket` on ws://localhost:3055 (started if not listening)
+#   * relay        - Bun WebSocket transport on ws://localhost:3055
 #                     localhost-only internal transport for the Figma plugin
-#   * HTTP gateway - http://127.0.0.1:8765 for curl/GET/POST agent access
-#   * Figma        - launched with anti-throttle flags + sent to back (Start-FigmaBg.ps1)
+#   * HTTP API     - http://127.0.0.1:8765 for agent access
+#   * Figma        - launched with anti-throttle flags + sent to back
 #   * tunnel       - `cloudflared tunnel --url http://localhost:8765`
 #                    (started if missing; restarted if stuck in the reconnect-fail loop)
 #
 # Prints the current public URL and writes it to tunnel-url.txt next to this script.
 # Safe to run any number of times - it only starts what's missing.
 #
-# Figma does not expose a supported plugin-on-app-start hook. FigmaMcpWatchdog.ps1
+# Figma does not expose a supported plugin-on-app-start hook. The watchdog
 # bridges that gap by using Figma's official "Run last plugin" shortcut after an
-# editor file is open. Run Cursor MCP Plugin once during initial bootstrap so it
+# editor file is open. Import Figma API Plugin once during initial bootstrap so it
 # becomes the last plugin; after that this utility starts the watchdog and it can
 # relaunch the plugin automatically. Nothing is registered in Windows Startup.
 
@@ -20,7 +20,7 @@
 param([switch]$SkipWatchdog)
 
 $ErrorActionPreference = "Stop"
-$root    = $PSScriptRoot
+$root    = Split-Path -Parent $PSScriptRoot
 $runDir  = Join-Path $root ".run"
 New-Item -ItemType Directory -Force -Path $runDir | Out-Null
 $relayOut = Join-Path $runDir "relay.out.log"
@@ -67,23 +67,23 @@ if (Test-Port 3055) {
   $relayStarted = $true
   $bun = (Get-Command bun -ErrorAction SilentlyContinue).Source
   if (-not $bun) { Write-Error "bun not found in PATH"; exit 1 }
-  Start-Process -FilePath $bun -ArgumentList "socket" -WorkingDirectory $root `
+  Start-Process -FilePath $bun -ArgumentList (Join-Path $root "src/relay/server.js") -WorkingDirectory $root `
     -WindowStyle Hidden -RedirectStandardOutput $relayOut -RedirectStandardError $relayErr
   for ($i = 0; $i -lt 30 -and -not (Test-Port 3055); $i++) { Start-Sleep -Milliseconds 400 }
   Write-Host ("relay:  started (:3055 listening = {0})" -f (Test-Port 3055))
 }
 
-# ---------- 1b) HTTP/CLI gateway ----------
+# ---------- 1b) HTTP API ----------
 function Test-HttpGateway {
   try {
     $response = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:8765/llms.txt" -TimeoutSec 3
-    return ($response.StatusCode -eq 200 -and $response.Content -match "Figma CLI HTTP Gateway")
+    return ($response.StatusCode -eq 200 -and $response.Content -match "Figma HTTP API")
   } catch { return $false }
 }
 
 if (Test-Port 8765) {
   if (-not (Test-HttpGateway)) {
-    Write-Error "Port 8765 is occupied by another service. Stop it before starting the Figma CLI gateway."
+    Write-Error "Port 8765 is occupied by another service. Stop it before starting the Figma HTTP API."
     exit 1
   }
   Write-Host "http:   already running (:8765)"
@@ -91,7 +91,7 @@ if (Test-Port 8765) {
   $node = (Get-Command node -ErrorAction SilentlyContinue).Source
   if (-not $node) { Write-Error "node not found in PATH"; exit 1 }
   Remove-Item $httpOut, $httpErr -ErrorAction SilentlyContinue
-  Start-Process -FilePath $node -ArgumentList (Join-Path $root "figma-http-server.mjs") `
+  Start-Process -FilePath $node -ArgumentList (Join-Path $root "src/api/server.mjs") `
     -WorkingDirectory $root -WindowStyle Hidden `
     -RedirectStandardOutput $httpOut -RedirectStandardError $httpErr
   for ($i = 0; $i -lt 30 -and -not (Test-HttpGateway); $i++) { Start-Sleep -Milliseconds 400 }
@@ -104,7 +104,7 @@ if (Test-Port 8765) {
 
 # ---------- 2) Figma in background ----------
 try {
-  & (Join-Path $root "Start-FigmaBg.ps1")
+  & (Join-Path $root "scripts/start-figma.ps1")
   Write-Host "figma:  ensured (background, sent to back)"
 } catch {
   Write-Host "figma:  skipped ($($_.Exception.Message))"
@@ -183,7 +183,6 @@ if ($url) {
   Write-Host "  API:   $url/openapi.json"
   Write-Host "  (saved to $shareUrlFile)"
   Write-Host ""
-  Write-Host "  agent CLI: curl -fsSL '$shareUrl'"
 } elseif ($tunnelEnabled) {
   Write-Warning "tunnel URL not found yet - check $tunErr"
 }
@@ -194,14 +193,14 @@ if ($url) {
 # return before it has actually tried to open the plugin and verify the bridge.
 # The hidden long-running watchdog then keeps the same connection healthy.
 if (-not $SkipWatchdog) {
-  $watchdogScript = Join-Path $root "FigmaMcpWatchdog.ps1"
+  $watchdogScript = Join-Path $root "scripts/watchdog.ps1"
   if (-not (Test-Path -LiteralPath $watchdogScript)) {
     Write-Warning "plugin: watchdog script not found: $watchdogScript"
   } else {
     function Get-PluginBridgeStatus {
       $node = (Get-Command node -ErrorAction SilentlyContinue).Source
       if (-not $node) { return $null }
-      $line = & $node (Join-Path $root "figma-health.mjs") "--timeout=2500" "--json" 2>$null | Select-Object -Last 1
+      $line = & $node (Join-Path $root "src/api/health.mjs") "--timeout=2500" "--json" 2>$null | Select-Object -Last 1
       if (-not $line) { return $null }
       try { return ($line | ConvertFrom-Json) } catch { return $null }
     }

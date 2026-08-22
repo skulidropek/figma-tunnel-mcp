@@ -3,7 +3,7 @@ param(
   [int]$CheckIntervalSeconds = 15,
   [int]$StackRefreshSeconds = 120,
   [int]$PluginLaunchCooldownSeconds = 60,
-  [string]$PluginName = "Cursor MCP Plugin",
+  [string]$PluginName = "Figma API Plugin",
   [switch]$Once,
   [switch]$NoUiAutomation,
   [switch]$SkipInitialStackCheck,
@@ -11,7 +11,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$root = $PSScriptRoot
+$root = Split-Path -Parent $PSScriptRoot
 $runDir = Join-Path $root ".run"
 $logFile = Join-Path $runDir "watchdog.log"
 New-Item -ItemType Directory -Force -Path $runDir | Out-Null
@@ -22,7 +22,7 @@ function Write-WatchLog([string]$message) {
 }
 
 if (-not $Once) {
-  $mutex = [Threading.Mutex]::new($false, "Local\FigmaMcpWatchdog")
+  $mutex = [Threading.Mutex]::new($false, "Local\FigmaApiWatchdog")
   if (-not $mutex.WaitOne(0)) {
     Write-WatchLog "Another watchdog instance is already running; exiting."
     exit 0
@@ -147,7 +147,7 @@ function Get-FigmaBridgeStatus([int]$timeoutMs = 3500) {
     return [pscustomobject]@{ state = "node_missing"; ready = $false; detail = "node not found in PATH" }
   }
 
-  $output = & $node (Join-Path $root "figma-health.mjs") "--timeout=$timeoutMs" "--json" 2>$null | Select-Object -Last 1
+  $output = & $node (Join-Path $root "src/api/health.mjs") "--timeout=$timeoutMs" "--json" 2>$null | Select-Object -Last 1
   if (-not $output) {
     return [pscustomobject]@{ state = "probe_failed"; ready = $false; detail = "health probe returned no JSON" }
   }
@@ -174,7 +174,7 @@ function Ensure-FigmaStack {
   try {
     # -SkipWatchdog prevents the idempotent stack refresh from trying to launch
     # a second copy of this process.
-    $output = & (Join-Path $root "figma-cli-up.ps1") -SkipWatchdog 2>&1 | Out-String
+    $output = & (Join-Path $root "scripts/start.ps1") -SkipWatchdog 2>&1 | Out-String
     $summary = ($output -split "`r?`n" | Where-Object { $_ -match '^(relay|figma|plugin|tunnel):' }) -join '; '
     Write-WatchLog ("Stack check completed" + $(if ($summary) { ": $summary" } else { "" }))
   } catch {

@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 
-import WebSocket from "ws";
 import crypto from "node:crypto";
 
 function arg(name, fallback) {
@@ -55,17 +54,17 @@ try {
 }
 
 if (socket) {
-  socket.on("open", () => {
+  socket.addEventListener("open", () => {
     socket.send(JSON.stringify({ type: "join", channel, id: crypto.randomUUID() }));
   });
 
-  socket.on("error", (error) => {
+  socket.addEventListener("error", (error) => {
     finish("relay_offline", error.message || `Cannot connect to ${server}.`);
   });
 
-  socket.on("message", (raw) => {
+  socket.addEventListener("message", (event) => {
     let data;
-    try { data = JSON.parse(raw.toString()); } catch { return; }
+    try { data = JSON.parse(String(event.data)); } catch { return; }
 
     if (!joined && data.type === "system" && typeof data.message === "string" && data.message.includes("Joined channel")) {
       joined = true;

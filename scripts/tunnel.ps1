@@ -6,7 +6,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$root = $PSScriptRoot
+$root = Split-Path -Parent $PSScriptRoot
 $runDir = Join-Path $root ".run"
 $enabledFile = Join-Path $runDir "tunnel-enabled.txt"
 $shareIdFile = Join-Path $runDir "share-id.txt"

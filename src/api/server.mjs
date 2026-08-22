@@ -13,8 +13,8 @@ const shareFile = resolve(process.env.FIGMA_SHARE_FILE || ".run/share-id.txt");
 const accessFile = resolve(process.env.FIGMA_ACCESS_FILE || ".run/access-mode.txt");
 const tunnelUrlFile = resolve(process.env.FIGMA_TUNNEL_URL_FILE || "tunnel-url.txt");
 const shareUrlFile = resolve(process.env.FIGMA_SHARE_URL_FILE || "share-url.txt");
-const tunnelControlScript = resolve(process.env.FIGMA_TUNNEL_CONTROL_SCRIPT || "FigmaTunnelControl.ps1");
-const stackLauncherScript = resolve(process.env.FIGMA_STACK_LAUNCHER_SCRIPT || "figma-cli-up.ps1");
+const tunnelControlScript = resolve(process.env.FIGMA_TUNNEL_CONTROL_SCRIPT || "scripts/tunnel.ps1");
+const stackLauncherScript = resolve(process.env.FIGMA_STACK_LAUNCHER_SCRIPT || "scripts/start.ps1");
 const execFileAsync = promisify(execFile);
 
 function readTextFile(path, fallback = "") {
@@ -388,9 +388,9 @@ function llmsText(base, scopedShareId = null) {
     .map(([name, meta]) => `- \`${name}\` (${meta.mode}) — ${meta.summary} Example \`params\`: \`${JSON.stringify(meta.example)}\``)
     .join("\n");
 
-  return `# Figma CLI HTTP Gateway — llms.txt
+  return `# Figma HTTP API — llms.txt
 
-> Live HTTP/CLI specification for this Figma gateway. No MCP setup is needed. Do not connect to the internal WebSocket.
+> Live HTTP API specification for the currently open Figma file. Use only the routes documented here.
 
 - Specification: \`${specUrl}\`
 - Share: \`${shareUrl}\`
@@ -415,32 +415,26 @@ function llmsText(base, scopedShareId = null) {
 6. For every write, send a stable UUID in \`Idempotency-Key\`. Reuse the same key only when retrying the identical body.
 7. Read the affected node after a write; use \`export_node_as_image\` when visual verification matters.
 
-## Quick CLI examples
+## Core requests
 
-\`\`\`bash
-curl -fsSL '${apiRoot}/status'
-curl -fsSL '${apiRoot}/capabilities'
-curl -fsSL -X POST '${apiRoot}/command' \\
-  -H 'Content-Type: application/json' \\
-  -d '{"command":"get_document_info","params":{}}'
-\`\`\`
+Readiness:
 
-Write request:
+- Method: \`GET\`
+- URL: \`${apiRoot}/status\`
 
-\`\`\`bash
-curl -fsSL -X POST '${apiRoot}/command' \\
-  -H 'Content-Type: application/json' \\
-  -H 'Idempotency-Key: 00000000-0000-4000-8000-000000000000' \\
-  -d '{"command":"set_text_content","params":{"nodeId":"1:2","text":"Updated"}}'
-\`\`\`
+Read the document:
 
-Batch request:
+- Method: \`POST\`
+- URL: \`${apiRoot}/command\`
+- Header: \`Content-Type: application/json\`
+- Body: \`{"command":"get_document_info","params":{}}\`
 
-\`\`\`bash
-curl -fsSL -X POST '${apiRoot}/batch' \\
-  -H 'Content-Type: application/json' \\
-  -d '{"commands":[{"command":"get_document_info","params":{}},{"command":"get_selection","params":{}}]}'
-\`\`\`
+Change a node:
+
+- Method: \`POST\`
+- URL: \`${apiRoot}/command\`
+- Headers: \`Content-Type: application/json\` and a stable \`Idempotency-Key\`
+- Body: \`{"command":"set_text_content","params":{"nodeId":"1:2","text":"Updated"}}\`
 
 ## Complete HTTP route index
 
@@ -492,7 +486,7 @@ Body:
 - \`413\`: request body exceeds 2 MB.
 - \`422\`: Figma rejected the command.
 - \`428\`: a write request omitted \`Idempotency-Key\`.
-- \`503\`: relay or Figma plugin is offline; use \`retry_after_ms\`.
+- \`503\`: the local Figma bridge is offline; use \`retry_after_ms\`.
 - \`504\`: command timed out.
 
 Error bodies use \`{ "ok": false, "error": "machine_code", "detail": "human-readable message" }\` and may include \`retry_after_ms\`.
@@ -515,7 +509,7 @@ function shareManifest(base, status) {
   const apiRoot = `${base}/v1/shares/${shareId}`;
   return {
     version: "1.0",
-    kind: "figma-cli-http-share",
+    kind: "figma-http-api-share",
     share_url: shareUrl,
     access: { mode: accessMode, capability_url: true },
     status,
@@ -541,9 +535,9 @@ function shareManifest(base, status) {
 function shareMarkdown(base, status) {
   const shareUrl = `${base}/s/${shareId}`;
   const root = `${base}/v1/shares/${shareId}`;
-  return `# Figma CLI share
+  return `# Figma API share
 
-This is an HTTP/CLI interface to the currently open Figma file. No MCP setup is needed.
+This API provides access to the currently open Figma file.
 
 - state: \`${status.state}\`
 - access: \`${accessMode}\`
@@ -553,31 +547,14 @@ This is an HTTP/CLI interface to the currently open Figma file. No MCP setup is 
 - batch_url: \`${root}/batch\`
 - instructions: \`${shareUrl}/llms.txt\`
 
-Start:
-
-\`\`\`bash
-curl -fsSL '${root}/status'
-curl -fsSL '${root}/capabilities'
-curl -fsSL -X POST '${root}/command' \\
-  -H 'Content-Type: application/json' \\
-  -d '{"command":"get_document_info","params":{}}'
-\`\`\`
-
-Write example (use a new UUID once, then reuse it only for an identical retry):
-
-\`\`\`bash
-curl -fsSL -X POST '${root}/command' \\
-  -H 'Content-Type: application/json' \\
-  -H 'Idempotency-Key: 00000000-0000-4000-8000-000000000000' \\
-  -d '{"command":"set_text_content","params":{"nodeId":"1:2","text":"Updated"}}'
-\`\`\`
+Start with \`GET ${root}/status\`, then read \`${shareUrl}/llms.txt\` for the complete request contract.
 `;
 }
 
 function openApi(base) {
   return {
     openapi: "3.1.0",
-    info: { title: "Figma CLI HTTP Gateway", version: "1.0.0", description: "HTTP-only access to a locally connected Figma plugin." },
+    info: { title: "Figma HTTP API", version: "1.0.0", description: "HTTP API for the currently open Figma file." },
     servers: [{ url: base }],
     paths: {
       "/s/{share_id}": { get: { summary: "Resolve a capability share", parameters: [{ name: "share_id", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "Markdown, JSON, or HTML share document" } } } },
@@ -719,7 +696,7 @@ async function route(req, res) {
     const accept = String(req.headers.accept || "");
     if (accept.includes("application/json")) return sendJson(res, 200, shareManifest(base, status), { Link: discoveryLink });
     if (accept.includes("text/html")) {
-      return sendText(res, 200, `<!doctype html><html><head><meta charset="utf-8"><title>Figma CLI share</title><link rel="describedby" href="${scopedInstructionsUrl}" type="text/markdown"><link rel="service-desc" href="/openapi.json" type="application/vnd.oai.openapi+json"></head><body><h1>Figma CLI HTTP share</h1><p>No MCP setup is required.</p><p>State: <strong>${status.state}</strong></p><p><a href="${scopedInstructionsUrl}">Agent instructions</a></p><pre>${shareMarkdown(base, status).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")}</pre></body></html>`, "text/html; charset=utf-8", { Link: discoveryLink });
+      return sendText(res, 200, `<!doctype html><html><head><meta charset="utf-8"><title>Figma API share</title><link rel="describedby" href="${scopedInstructionsUrl}" type="text/markdown"><link rel="service-desc" href="/openapi.json" type="application/vnd.oai.openapi+json"></head><body><h1>Figma API share</h1><p>State: <strong>${status.state}</strong></p><p><a href="${scopedInstructionsUrl}">Agent instructions</a></p><pre>${shareMarkdown(base, status).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")}</pre></body></html>`, "text/html; charset=utf-8", { Link: discoveryLink });
     }
     return sendText(res, 200, shareMarkdown(base, status), "text/markdown; charset=utf-8", { Link: discoveryLink });
   }
@@ -769,7 +746,7 @@ async function route(req, res) {
   }
 
   if (req.method === "GET" && url.pathname === "/") {
-    return sendText(res, 200, "Figma CLI HTTP Gateway\n\nGive an agent a /s/<share_id> URL. See /llms.txt.\n");
+    return sendText(res, 200, "Figma HTTP API\n\nGive an agent a /s/<share_id> URL. See /llms.txt.\n");
   }
 
   throw new GatewayError("not_found", "Route not found.", 404);
@@ -793,7 +770,7 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(port, host, () => {
-  console.log(`Figma CLI HTTP Gateway listening on http://${host}:${port}`);
+  console.log(`Figma HTTP API listening on http://${host}:${port}`);
   console.log(`Share path: /s/${shareId}`);
   console.log(`Internal relay: ${relayUrl} channel=${channel}`);
   console.log(`Access mode: ${accessMode}`);

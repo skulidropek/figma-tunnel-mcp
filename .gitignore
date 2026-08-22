@@ -1,9 +1,6 @@
 node_modules/
 .cursor/
 .env
-dist/
-docs/
 .run/
 tunnel-url.txt
 share-url.txt
-_shots/

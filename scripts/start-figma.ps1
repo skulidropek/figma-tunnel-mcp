@@ -1,5 +1,5 @@
-# Start-FigmaBg.ps1
-# Launches Figma in the BACKGROUND for use with this MCP bridge:
+# Starts Figma with background throttling disabled.
+# Launches Figma in the background for use with the local API bridge:
 #   * with Chromium flags that disable render throttling (so image export /
 #     export_node_as_image works even when Figma is minimized / not focused),
 #   * then minimizes the window so it never steals focus from your work.

@@ -1,4 +1,4 @@
-// This is the main code file for the Cursor MCP Figma plugin
+// Main thread for the Figma API plugin.
 // It handles Figma API commands
 
 // Plugin state
@@ -56,24 +56,6 @@ async function sendProgressUpdate(
 
 // Show UI
 figma.showUI(__html__, { width: 420, height: 680 });
-
-// Initialize anonymous analytics client_id (persisted via clientStorage)
-(async () => {
-  try {
-    let clientId = await figma.clientStorage.getAsync("analyticsClientId");
-    if (!clientId) {
-      clientId =
-        Date.now().toString(36) +
-        "-" +
-        Math.random().toString(36).slice(2, 10) +
-        Math.random().toString(36).slice(2, 10);
-      await figma.clientStorage.setAsync("analyticsClientId", clientId);
-    }
-    figma.ui.postMessage({ type: "analytics-client-id", clientId });
-  } catch (e) {
-    console.error("analytics init failed:", e);
-  }
-})();
 
 // Restore local relay settings for the UI.
 (async () => {
@@ -3315,7 +3297,7 @@ async function getInstanceOverrides(instanceNode = null) {
       return { success: false, message: "Failed to get main component" };
     }
 
-    // return data to MCP server
+    // Return data to the local API bridge.
     const returnData = {
       success: true,
       message: `Got component information from "${sourceInstance.name}" for overrides.length: ${overrides.length}`,
@@ -3324,7 +3306,7 @@ async function getInstanceOverrides(instanceNode = null) {
       overridesCount: overrides.length
     };
 
-    console.log("Data to return to MCP server:", returnData);
+    console.log("Data to return to API bridge:", returnData);
     figma.notify(`Got component information from "${sourceInstance.name}"`);
 
     return returnData;
