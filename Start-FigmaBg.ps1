@@ -7,7 +7,8 @@
 # Use this instead of the normal Figma shortcut when you want the AI to be able
 # to render/export images from Figma in the background.
 #
-# Windows only. No admin rights needed.
+# Windows only. No administrator rights are needed: these are Chromium launch
+# flags, not elevated Windows privileges.
 
 Add-Type @"
 using System; using System.Runtime.InteropServices;
@@ -29,7 +30,8 @@ $SWP_NOACTIVATE= 0x0010
 $flags = @(
   "--disable-renderer-backgrounding",
   "--disable-backgrounding-occluded-windows",
-  "--disable-background-timer-throttling"
+  "--disable-background-timer-throttling",
+  "--disable-features=CalculateNativeWinOcclusion"
 )
 
 # 1. Find the current Figma.exe (newest app-* folder) — robust to updates.
@@ -37,9 +39,20 @@ $exe = Get-ChildItem "$env:LOCALAPPDATA\Figma\app-*\Figma.exe" -ErrorAction Sile
        Sort-Object FullName -Descending | Select-Object -First 1
 if (-not $exe) { Write-Error "Figma.exe not found under %LOCALAPPDATA%\Figma"; exit 1 }
 
-# 2. Launch with the flags if Figma is not already running.
-if (-not (Get-Process -Name Figma -ErrorAction SilentlyContinue)) {
+# 2. Launch with the flags if the main Figma process is not already running.
+# Ignore short-lived helper processes from a previous session.
+$mainFigma = Get-CimInstance Win32_Process -Filter "Name = 'Figma.exe'" -ErrorAction SilentlyContinue |
+             Where-Object { $_.CommandLine -notmatch '--type=' } |
+             Select-Object -First 1
+if (-not $mainFigma) {
   Start-Process -FilePath $exe.FullName -ArgumentList $flags
+} else {
+  # Chromium flags can only be applied when the main process starts. Do not
+  # terminate an existing Figma session automatically: it may contain active
+  # work. A fresh utility launch (with Figma closed) gets the reliable mode.
+  if ($mainFigma -and $mainFigma.CommandLine -notmatch '--disable-renderer-backgrounding') {
+    Write-Warning "Figma is already running without anti-throttle flags. Close Figma once and run the utility again for reliable background mode."
+  }
 }
 
 # 3. Wait for the window, then push it to the back (not minimized), up to ~40s.

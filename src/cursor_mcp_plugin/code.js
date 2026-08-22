@@ -55,7 +55,7 @@ async function sendProgressUpdate(
 }
 
 // Show UI
-figma.showUI(__html__, { width: 350, height: 600 });
+figma.showUI(__html__, { width: 420, height: 680 });
 
 // Initialize anonymous analytics client_id (persisted via clientStorage)
 (async () => {
@@ -72,6 +72,22 @@ figma.showUI(__html__, { width: 350, height: 600 });
     figma.ui.postMessage({ type: "analytics-client-id", clientId });
   } catch (e) {
     console.error("analytics init failed:", e);
+  }
+})();
+
+// Restore local relay settings for the UI.
+(async () => {
+  try {
+    const settings = await figma.clientStorage.getAsync("settings");
+    if (settings && settings.serverPort) {
+      state.serverPort = settings.serverPort;
+    }
+    figma.ui.postMessage({
+      type: "init-settings",
+      settings: { serverPort: state.serverPort },
+    });
+  } catch (error) {
+    console.error("settings init failed:", error);
   }
 })();
 
