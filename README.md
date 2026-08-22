@@ -55,21 +55,20 @@ The main routes are:
 | `GET` | `/s/{secret}` | Discover exact URLs and current state |
 | `GET` | `/s/{secret}/llms.txt` | Complete live API instructions |
 | `GET` | `/v1/shares/{secret}/status` | Check readiness |
-| `GET` | `/v1/shares/{secret}/capabilities` | List available Figma commands |
-| `POST` | `/v1/shares/{secret}/command` | Execute one command |
-| `POST` | `/v1/shares/{secret}/batch` | Execute a sequential batch |
+| `GET` | `/v1/shares/{secret}/capabilities` | List available Figma operations |
+| `POST` | `/v1/shares/{secret}/{operation}` | Execute an operation; the body contains its parameters |
 | `GET` | `/openapi.json` | OpenAPI 3.1 contract |
 
 Example read request:
 
 ```http
-POST /v1/shares/{secret}/command
+POST /v1/shares/{secret}/get_document_info
 Content-Type: application/json
 
-{"command":"get_document_info","params":{}}
+{}
 ```
 
-Write requests also require an `Idempotency-Key` header. The live `llms.txt` contains the exact URLs, command list, request bodies, permissions, and error model.
+Write requests also require an `Idempotency-Key` header. The live `llms.txt` contains the exact URLs, operation list, request bodies, permissions, and error model. Unknown routes return an error with the global `/llms.txt` URL.
 
 ## Security
 

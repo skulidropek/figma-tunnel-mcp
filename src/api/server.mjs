@@ -38,7 +38,7 @@ if (!shareId || !/^[A-Za-z0-9_-]{16,128}$/.test(shareId)) {
   throw new Error(`A valid capability id is required in FIGMA_SHARE_ID or ${shareFile}`);
 }
 
-const COMMANDS = {
+const OPERATIONS = {
   get_document_info: { mode: "read", summary: "Read the document and page tree.", example: {} },
   get_pages_info: { mode: "read", summary: "List pages and optional top-level children.", example: { includeTopLevelChildren: true } },
   get_selection: { mode: "read", summary: "Read the current Figma selection.", example: {} },
@@ -249,13 +249,13 @@ async function readJson(req, maxBytes = 2_000_000) {
   catch { throw new GatewayError("invalid_json", "Request body must be valid JSON.", 400); }
 }
 
-function normalizeParams(command, params) {
+function normalizeParams(operation, params) {
   const value = params && typeof params === "object" && !Array.isArray(params) ? { ...params } : {};
-  if (command === "set_fill_color" && !value.color && value.r !== undefined) {
+  if (operation === "set_fill_color" && !value.color && value.r !== undefined) {
     value.color = { r: value.r, g: value.g, b: value.b, a: value.a ?? 1 };
     delete value.r; delete value.g; delete value.b; delete value.a;
   }
-  if (command === "set_stroke_color" && !value.color && value.r !== undefined) {
+  if (operation === "set_stroke_color" && !value.color && value.r !== undefined) {
     value.color = { r: value.r, g: value.g, b: value.b, a: value.a ?? 1 };
     value.strokeWeight = value.weight ?? value.strokeWeight ?? 1;
     delete value.r; delete value.g; delete value.b; delete value.a; delete value.weight;
@@ -263,7 +263,7 @@ function normalizeParams(command, params) {
   return value;
 }
 
-function callFigma(command, params = {}, { timeoutMs = 30_000, statusProbe = false } = {}) {
+function callFigma(operation, params = {}, { timeoutMs = 30_000, statusProbe = false } = {}) {
   return new Promise((resolvePromise, rejectPromise) => {
     const requestId = crypto.randomUUID();
     let joined = false;
@@ -280,11 +280,11 @@ function callFigma(command, params = {}, { timeoutMs = 30_000, statusProbe = fal
     };
 
     const timer = setTimeout(() => {
-      const code = joined ? (statusProbe ? "plugin_offline" : "command_timeout") : "relay_offline";
+      const code = joined ? (statusProbe ? "plugin_offline" : "operation_timeout") : "relay_offline";
       const message = joined
-        ? `Figma did not answer ${command} within ${timeoutMs} ms.`
+        ? `Figma did not answer ${operation} within ${timeoutMs} ms.`
         : `Cannot join the local Figma relay at ${relayUrl}.`;
-      finish(new GatewayError(code, message, code === "command_timeout" ? 504 : 503, { retry_after_ms: 3000 }));
+      finish(new GatewayError(code, message, code === "operation_timeout" ? 504 : 503, { retry_after_ms: 3000 }));
     }, timeoutMs);
 
     try { socket = new WebSocket(relayUrl); }
@@ -311,7 +311,7 @@ function callFigma(command, params = {}, { timeoutMs = 30_000, statusProbe = fal
           type: "message",
           channel,
           id: requestId,
-          message: { id: requestId, command, params: normalizeParams(command, params) },
+          message: { id: requestId, command: operation, params: normalizeParams(operation, params) },
         }));
         return;
       }
@@ -359,9 +359,8 @@ const HTTP_ROUTES = [
   { method: "GET", path: "/s/{share_id}", summary: "Resolve the share and discover its exact API URLs." },
   { method: "GET", path: "/s/{share_id}/llms.txt", summary: "Read this complete, share-scoped agent specification." },
   { method: "GET", path: "/v1/shares/{share_id}/status", summary: "Check whether Figma and the plugin are ready." },
-  { method: "GET", path: "/v1/shares/{share_id}/capabilities", summary: "List supported Figma commands, modes, and example params." },
-  { method: "POST", path: "/v1/shares/{share_id}/command", summary: "Execute one Figma command." },
-  { method: "POST", path: "/v1/shares/{share_id}/batch", summary: "Execute 1-20 Figma commands sequentially." },
+  { method: "GET", path: "/v1/shares/{share_id}/capabilities", summary: "List supported Figma operations, modes, and example request bodies." },
+  { method: "POST", path: "/v1/shares/{share_id}/{operation}", summary: "Execute one Figma operation using the JSON body as its parameters." },
   { method: "GET", path: "/v1/shares/{share_id}/document", summary: "Shortcut for get_document_info." },
   { method: "GET", path: "/v1/shares/{share_id}/selection", summary: "Shortcut for get_selection." },
   { method: "GET", path: "/v1/shares/{share_id}/nodes/{node_id}", summary: "Shortcut for get_node_info; URL-encode node_id." },
@@ -384,7 +383,7 @@ function llmsText(base, scopedShareId = null) {
   const routeLines = HTTP_ROUTES
     .map(({ method, path, summary }) => `- \`${method} ${routeUrl(base, path, scopedShareId)}\` — ${summary}`)
     .join("\n");
-  const commandLines = Object.entries(COMMANDS)
+  const operationLines = Object.entries(OPERATIONS)
     .map(([name, meta]) => `- \`${name}\` (${meta.mode}) — ${meta.summary} Example \`params\`: \`${JSON.stringify(meta.example)}\``)
     .join("\n");
 
@@ -401,17 +400,16 @@ function llmsText(base, scopedShareId = null) {
 
 - Discover: \`GET ${shareUrl}\`
 - Check readiness: \`GET ${apiRoot}/status\`
-- Discover commands: \`GET ${apiRoot}/capabilities\`
-- Execute one command: \`POST ${apiRoot}/command\`
-- Execute a batch: \`POST ${apiRoot}/batch\`
+- Discover operations: \`GET ${apiRoot}/capabilities\`
+- Execute an operation: \`POST ${apiRoot}/{operation}\`
 
 ## Minimal agent workflow
 
 1. Fetch the exact URL supplied by the user. If it ends in \`/llms.txt\`, this document is already the discovery response.
 2. Call \`GET ${apiRoot}/status\`. Continue only when \`state\` is \`ready\`.
-3. Call \`GET ${apiRoot}/capabilities\` before choosing a command.
-4. Read before changing with \`get_document_info\`, \`get_selection\`, \`get_node_info\`, or another read command.
-5. Send JSON to \`POST ${apiRoot}/command\`.
+3. Call \`GET ${apiRoot}/capabilities\` before choosing an operation.
+4. Read before changing with \`get_document_info\`, \`get_selection\`, \`get_node_info\`, or another read operation.
+5. Send the operation parameters as JSON to \`POST ${apiRoot}/{operation}\`.
 6. For every write, send a stable UUID in \`Idempotency-Key\`. Reuse the same key only when retrying the identical body.
 7. Read the affected node after a write; use \`export_node_as_image\` when visual verification matters.
 
@@ -425,16 +423,16 @@ Readiness:
 Read the document:
 
 - Method: \`POST\`
-- URL: \`${apiRoot}/command\`
+- URL: \`${apiRoot}/get_document_info\`
 - Header: \`Content-Type: application/json\`
-- Body: \`{"command":"get_document_info","params":{}}\`
+- Body: \`{}\`
 
 Change a node:
 
 - Method: \`POST\`
-- URL: \`${apiRoot}/command\`
+- URL: \`${apiRoot}/set_text_content\`
 - Headers: \`Content-Type: application/json\` and a stable \`Idempotency-Key\`
-- Body: \`{"command":"set_text_content","params":{"nodeId":"1:2","text":"Updated"}}\`
+- Body: \`{"nodeId":"1:2","text":"Updated"}\`
 
 ## Complete HTTP route index
 
@@ -444,58 +442,45 @@ All responses use \`Cache-Control: no-store\`. The share id is a bearer capabili
 
 ## Request contracts
 
-### POST command
+### POST operation
 
 Headers:
 
 - \`Content-Type: application/json\` is required for JSON.
-- \`Idempotency-Key: <stable UUID>\` is required when the selected command has mode \`write\`.
+- \`Idempotency-Key: <stable UUID>\` is required when the selected operation has mode \`write\`.
 
-Body:
+URL:
 
-\`\`\`json
-{
-  "command": "get_node_info",
-  "params": { "nodeId": "1:2" },
-  "timeout_ms": 30000
-}
-\`\`\`
+\`${apiRoot}/{operation}\`
 
-\`timeout_ms\` is optional and clamped to 1000-120000 milliseconds.
-
-### POST batch
-
-\`commands\` must contain 1-20 command objects. Commands run sequentially. If any command is a write, the whole request requires \`Idempotency-Key\`.
+The JSON body is passed directly as the operation parameters:
 
 \`\`\`json
-{
-  "commands": [
-    { "command": "get_document_info", "params": {} },
-    { "command": "get_selection", "params": {} }
-  ]
-}
+{ "nodeId": "1:2" }
 \`\`\`
+
+Optional query parameter \`timeout_ms\` is clamped to 1000-120000 milliseconds.
 
 ## Response and error model
 
-- Successful command: \`200\` with \`{ "ok": true, "command": "...", "mode": "read|write", "request_id": "...", "result": ... }\`.
-- \`400\`: invalid JSON, command, batch, or idempotency key.
+- Successful operation: \`200\` with \`{ "ok": true, "operation": "...", "mode": "read|write", "request_id": "...", "result": ... }\`.
+- \`400\`: invalid JSON or idempotency key.
 - \`403\`: the share is read-only but a write was requested.
-- \`404\`: share or route not found.
+- \`404\`: share, route, or operation not found. The error includes \`llms_url\` for discovery.
 - \`409\`: an idempotency key was reused with a different body.
 - \`413\`: request body exceeds 2 MB.
-- \`422\`: Figma rejected the command.
+- \`422\`: Figma rejected the operation.
 - \`428\`: a write request omitted \`Idempotency-Key\`.
 - \`503\`: the local Figma bridge is offline; use \`retry_after_ms\`.
-- \`504\`: command timed out.
+- \`504\`: operation timed out.
 
-Error bodies use \`{ "ok": false, "error": "machine_code", "detail": "human-readable message" }\` and may include \`retry_after_ms\`.
+Every error body includes \`llms_url\` and a hint to check the specification for the route or operation. It may also include \`retry_after_ms\`.
 
-## Figma command index
+## Figma operation index
 
 The live JSON form is always available from \`GET ${apiRoot}/capabilities\`.
 
-${commandLines}
+${operationLines}
 
 ## Machine-readable contract
 
@@ -518,15 +503,14 @@ function shareManifest(base, status) {
       capabilities_url: `${apiRoot}/capabilities`,
       document_url: `${apiRoot}/document`,
       selection_url: `${apiRoot}/selection`,
-      command_url: `${apiRoot}/command`,
-      batch_url: `${apiRoot}/batch`,
+      operation_url_template: `${apiRoot}/{operation}`,
       openapi_url: `${base}/openapi.json`,
       instructions_url: `${shareUrl}/llms.txt`,
       instructions_alias_url: `${apiRoot}/llms.txt`,
     },
     agent: {
       first_action: `GET ${apiRoot}/status`,
-      command_body: { command: "get_document_info", params: {} },
+      first_operation: { method: "POST", url: `${apiRoot}/get_document_info`, body: {} },
       write_header: "Idempotency-Key: <stable UUID>",
     },
   };
@@ -543,8 +527,7 @@ This API provides access to the currently open Figma file.
 - access: \`${accessMode}\`
 - status_url: \`${root}/status\`
 - capabilities_url: \`${root}/capabilities\`
-- command_url: \`${root}/command\`
-- batch_url: \`${root}/batch\`
+- operation_url_template: \`${root}/{operation}\`
 - instructions: \`${shareUrl}/llms.txt\`
 
 Start with \`GET ${root}/status\`, then read \`${shareUrl}/llms.txt\` for the complete request contract.
@@ -561,12 +544,11 @@ function openApi(base) {
       "/s/{share_id}/llms.txt": { get: { summary: "Read the complete share-scoped agent specification", parameters: [{ name: "share_id", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "Markdown llms.txt specification" } } } },
       "/v1/shares/{share_id}/llms.txt": { get: { summary: "Alias of the share-scoped agent specification", responses: { "200": { description: "Markdown llms.txt specification" } } } },
       "/v1/shares/{share_id}/status": { get: { summary: "Check Figma readiness", responses: { "200": { description: "Readiness state" } } } },
-      "/v1/shares/{share_id}/capabilities": { get: { summary: "List command names, modes, and examples", responses: { "200": { description: "Available commands" } } } },
+      "/v1/shares/{share_id}/capabilities": { get: { summary: "List operation names, modes, and example bodies", responses: { "200": { description: "Available operations" } } } },
       "/v1/shares/{share_id}/document": { get: { summary: "Read document info", responses: { "200": { description: "Figma document info" } } } },
       "/v1/shares/{share_id}/selection": { get: { summary: "Read current selection", responses: { "200": { description: "Figma selection" } } } },
       "/v1/shares/{share_id}/nodes/{node_id}": { get: { summary: "Read one node", responses: { "200": { description: "Figma node info" } } } },
-      "/v1/shares/{share_id}/command": { post: { summary: "Execute one Figma command", parameters: [{ name: "Idempotency-Key", in: "header", required: false, schema: { type: "string" } }], requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["command"], properties: { command: { type: "string" }, params: { type: "object" }, timeout_ms: { type: "integer" } } } } } }, responses: { "200": { description: "Command result" }, "428": { description: "Write requires Idempotency-Key" } } } },
-      "/v1/shares/{share_id}/batch": { post: { summary: "Execute a sequential command batch", responses: { "200": { description: "Batch results" } } } },
+      "/v1/shares/{share_id}/{operation}": { post: { summary: "Execute one Figma operation", parameters: [{ name: "share_id", in: "path", required: true, schema: { type: "string" } }, { name: "operation", in: "path", required: true, schema: { type: "string" } }, { name: "timeout_ms", in: "query", required: false, schema: { type: "integer", minimum: 1000, maximum: 120000 } }, { name: "Idempotency-Key", in: "header", required: false, schema: { type: "string" } }], requestBody: { required: false, content: { "application/json": { schema: { type: "object", additionalProperties: true } } } }, responses: { "200": { description: "Operation result" }, "404": { description: "Unknown operation; response links to llms.txt" }, "428": { description: "Write requires Idempotency-Key" } } } },
     },
   };
 }
@@ -575,28 +557,25 @@ function assertShare(pathId) {
   if (pathId !== shareId) throw new GatewayError("not_found", "Share not found.", 404);
 }
 
-function commandMeta(command) {
-  const meta = COMMANDS[command];
-  if (!meta) throw new GatewayError("unknown_command", `Unknown command: ${command}`, 400);
+function operationMeta(operation) {
+  const meta = OPERATIONS[operation];
+  if (!meta) throw new GatewayError("unknown_operation", `No operation named '${operation}' was found. It may be documented in /llms.txt.`, 404);
   if (meta.mode === "write" && accessMode !== "write") throw new GatewayError("read_only", "This share does not permit writes.", 403);
   return meta;
 }
 
-async function executeCommand(item) {
-  if (!item || typeof item !== "object" || Array.isArray(item)) throw new GatewayError("invalid_command", "Command must be a JSON object.", 400);
-  const command = String(item.command || "");
-  const meta = commandMeta(command);
-  const timeoutMs = Math.max(1000, Math.min(120000, Number(item.timeout_ms || 30000)));
-  const { requestId, result } = await callFigma(command, item.params || {}, { timeoutMs });
-  return { ok: true, command, mode: meta.mode, request_id: requestId, result };
+async function executeOperation(operation, params = {}, timeoutMs = 30_000) {
+  const meta = operationMeta(operation);
+  const { requestId, result } = await callFigma(operation, params, { timeoutMs });
+  return { ok: true, operation, mode: meta.mode, request_id: requestId, result };
 }
 
 function fingerprint(value) {
   return crypto.createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
-async function executeWithIdempotency(req, body, commands, action) {
-  const requiresKey = commands.some((name) => commandMeta(name).mode === "write");
+async function executeWithIdempotency(req, body, operation, action) {
+  const requiresKey = operationMeta(operation).mode === "write";
   if (!requiresKey) return action();
 
   const key = String(req.headers["idempotency-key"] || "").trim();
@@ -701,7 +680,7 @@ async function route(req, res) {
     return sendText(res, 200, shareMarkdown(base, status), "text/markdown; charset=utf-8", { Link: discoveryLink });
   }
 
-  const apiMatch = url.pathname.match(/^\/v1\/shares\/([^/]+)\/(status|capabilities|document|selection|command|batch)\/?$/);
+  const apiMatch = url.pathname.match(/^\/v1\/shares\/([^/]+)\/(status|capabilities|document|selection)\/?$/);
   if (apiMatch) {
     assertShare(apiMatch[1]);
     const action = apiMatch[2];
@@ -710,46 +689,51 @@ async function route(req, res) {
     if (req.method === "GET" && action === "capabilities") {
       return sendJson(res, 200, {
         access_mode: accessMode,
-        command_url: `${base}/v1/shares/${shareId}/command`,
-        commands: Object.entries(COMMANDS).map(([name, value]) => ({ name, ...value })),
+        operation_url_template: `${base}/v1/shares/${shareId}/{operation}`,
+        operations: Object.entries(OPERATIONS).map(([name, value]) => ({ name, ...value })),
       }, { Link: discoveryLink });
     }
-    if (req.method === "GET" && action === "document") return sendJson(res, 200, await executeCommand({ command: "get_document_info", params: {} }), { Link: discoveryLink });
-    if (req.method === "GET" && action === "selection") return sendJson(res, 200, await executeCommand({ command: "get_selection", params: {} }), { Link: discoveryLink });
-
-    if (req.method === "POST" && action === "command") {
-      const body = await readJson(req);
-      const command = String(body.command || "");
-      const response = await executeWithIdempotency(req, body, [command], () => executeCommand(body));
-      return sendJson(res, 200, response, { Link: discoveryLink });
-    }
-
-    if (req.method === "POST" && action === "batch") {
-      const body = await readJson(req);
-      if (!Array.isArray(body.commands) || body.commands.length < 1 || body.commands.length > 20) {
-        throw new GatewayError("invalid_batch", "commands must contain between 1 and 20 items.", 400);
-      }
-      const names = body.commands.map((item) => String(item?.command || ""));
-      const response = await executeWithIdempotency(req, body, names, async () => {
-        const results = [];
-        for (const item of body.commands) results.push(await executeCommand(item));
-        return { ok: true, count: results.length, results };
-      });
-      return sendJson(res, 200, response, { Link: discoveryLink });
-    }
+    if (req.method === "GET" && action === "document") return sendJson(res, 200, await executeOperation("get_document_info"), { Link: discoveryLink });
+    if (req.method === "GET" && action === "selection") return sendJson(res, 200, await executeOperation("get_selection"), { Link: discoveryLink });
   }
 
   const nodeMatch = url.pathname.match(/^\/v1\/shares\/([^/]+)\/nodes\/(.+)$/);
   if (req.method === "GET" && nodeMatch) {
     assertShare(nodeMatch[1]);
-    return sendJson(res, 200, await executeCommand({ command: "get_node_info", params: { nodeId: decodeURIComponent(nodeMatch[2]) } }), { Link: discoveryLink });
+    return sendJson(res, 200, await executeOperation("get_node_info", { nodeId: decodeURIComponent(nodeMatch[2]) }), { Link: discoveryLink });
+  }
+
+  const operationMatch = url.pathname.match(/^\/v1\/shares\/([^/]+)\/([^/]+)\/?$/);
+  if (operationMatch) {
+    assertShare(operationMatch[1]);
+    const operation = decodeURIComponent(operationMatch[2]);
+    operationMeta(operation);
+    if (req.method !== "POST") {
+      throw new GatewayError("method_not_allowed", `Use POST for '${operation}'. See /llms.txt for the request format.`, 405);
+    }
+    const body = await readJson(req);
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      throw new GatewayError("invalid_parameters", "The request body must be a JSON object containing the operation parameters.", 400);
+    }
+    const requestedTimeout = Number(url.searchParams.get("timeout_ms") || 30000);
+    if (!Number.isFinite(requestedTimeout)) {
+      throw new GatewayError("invalid_timeout", "timeout_ms must be a number.", 400);
+    }
+    const timeoutMs = Math.max(1000, Math.min(120000, requestedTimeout));
+    const response = await executeWithIdempotency(
+      req,
+      body,
+      operation,
+      () => executeOperation(operation, body, timeoutMs)
+    );
+    return sendJson(res, 200, response, { Link: discoveryLink });
   }
 
   if (req.method === "GET" && url.pathname === "/") {
     return sendText(res, 200, "Figma HTTP API\n\nGive an agent a /s/<share_id> URL. See /llms.txt.\n");
   }
 
-  throw new GatewayError("not_found", "Route not found.", 404);
+  throw new GatewayError("not_found", "No data was found for this route. The route or operation may be documented in /llms.txt.", 404);
 }
 
 const server = http.createServer((req, res) => {
@@ -764,6 +748,8 @@ const server = http.createServer((req, res) => {
       ok: false,
       error: gatewayError.code,
       detail: gatewayError.message,
+      hint: "The route or operation you need may be documented in /llms.txt.",
+      llms_url: `${requestOrigin(req)}/llms.txt`,
       ...gatewayError.extra,
     }, headers);
   });

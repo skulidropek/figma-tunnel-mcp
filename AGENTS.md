@@ -32,6 +32,6 @@ There is no build step. The plugin JavaScript and HTML are runtime artifacts and
 - Keep the public interface HTTP-only.
 - Keep `/local/control/*` loopback-only and inaccessible through Cloudflare.
 - Keep the relay loopback-only; never expose port `3055`.
-- Read commands work in both access modes. Write commands require write mode and `Idempotency-Key`.
+- Read operations work in both access modes. Write operations require write mode and `Idempotency-Key`.
 - Preserve stable JSON error bodies and the generated `llms.txt`/OpenAPI descriptions when routes change.
-- Prefer batch operations for large changes and progress updates for long plugin work.
+- Preserve progress updates for long plugin work.
